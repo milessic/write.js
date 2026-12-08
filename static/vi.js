@@ -632,7 +632,7 @@ function takeAltEsc(key, editor){
 
 function pressEsc(){
 	if ( commandLine ) { closeCommandLine(false); return }
-	const editor = focusedEditor() || lastEditor || document.getElementById("editor");
+	const editor = focusedEditor() || (lastEditor?.isConnected && lastEditor) || document.getElementById("editor");
 	if ( !editor ) { return }
 	if ( document.activeElement !== editor ) {
 		// the focus got away anyway: back to the editor, with its cursor
@@ -3255,7 +3255,7 @@ function focusTree(row=null){
 function leaveTree(){
 	treePending = [];
 	if ( typeof closeTreeDrawer === "function" ) { closeTreeDrawer() }
-	enterEditor((typeof focusedPane !== "undefined" && focusedPane?.editor) || lastEditor || document.getElementById("editor"));
+	enterEditor((typeof focusedPane !== "undefined" && focusedPane?.editor) || (lastEditor?.isConnected && lastEditor) || document.getElementById("editor"));
 	render();
 }
 

@@ -935,6 +935,7 @@ function saveDocumentToLocalStorage(){
 	try { 
 		documentNameValue = getDocumentName();
 		if ( !validateDocumentName() ){return}
+		if ( !focusedDocumentConsistent("save") ) { return }
 		let documentText = documentHtmlToStore();
 		localStorage.setItem(docPrefix + documentNameValue, documentText);
 		setUserLoggedIn(null);
@@ -976,6 +977,7 @@ function performAutoSave(){
 		if (!validateDocumentName(false)){return};
 		let name = getDocumentName();
 		if (!getDocumentText()){return}
+		if ( !focusedDocumentConsistent("autosave") ) { return }
 		localStorage.setItem(docPrefix + name, documentHtmlToStore());
 		saveAsLastOpenedDocument(name)
 		markActiveTabSaved();

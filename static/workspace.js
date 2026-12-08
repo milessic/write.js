@@ -1155,6 +1155,23 @@ function storeFolds(editor){
 	if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() } // the change goes to the cloud (cloudsync.js)
 }
 
+function focusedDocumentConsistent(action){
+	// a save writes the focused editor under the name field's name: both must be the focused tab's, or one document's
+	// text would overwrite another. On a mismatch nothing is saved, the editors are shown again as their tabs say and
+	// the state goes to the console, to find what led there
+	const tab = getActiveTab();
+	const problems = [];
+	if ( !tab ) { problems.push("no focused tab") }
+	if ( focusedPane && editorObject !== focusedPane.editor ) { problems.push("the editor isn't the focused pane's") }
+	if ( editorObject?.id !== "editor" ) { problems.push("the editor lost its id") }
+	if ( tab && getDocumentName() !== (tab.name || "").trim() ) { problems.push(`the name field says '${getDocumentName()}', the tab '${tab.name}'`) }
+	if ( !problems.length ) { return true }
+	console.error(`Write.JS: ${action} blocked, ${problems.join("; ")}`, { tab, tabs: tabs.map(t => ({ id: t.id, name: t.name, savedName: t.savedName, dirty: t.dirty })),
+		panes: panes.map(p => ({ tabId: p.tabId, isEditor: p.editor === editorObject, focused: p === focusedPane })) });
+	createNotification(`Not saved: the editor and the document's name got out of step (${problems.join("; ")}). Click the document's tab and save again. Details are in the console.`, "error", notificationTimeoutLong);
+	return false;
+}
+
 function markActiveTabSaved(){
 	// called after the focused document is written to localStorage
 	const tab = getActiveTab();
@@ -1604,9 +1621,23 @@ function setupDocumentTitle(pane){
 		document.execCommand("insertText", false, text);
 	});
 	title.addEventListener("drop", (e) => e.preventDefault());
+	setupEditorListeners(pane);
+}
+
+function setupEditorListeners(pane){
+	// the listeners of the pane's editor element (it is replaced for every document it loads, loadPane)
+	const editor = pane.editor;
+	const title = pane.title;
+	editor.addEventListener("input", () => {
+		const tab = tabById(pane.tabId);
+		if ( tab && !tab.dirty ) {
+			tab.dirty = true;
+			renderTabs();
+		}
+	});
 	// from the first line of the text, the arrow up goes to the title
-	pane.editor.addEventListener("keydown", (e) => {
-		if ( e.key !== "ArrowUp" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || title.hidden || !caretOnFirstRow(pane.editor) ) { return }
+	editor.addEventListener("keydown", (e) => {
+		if ( e.key !== "ArrowUp" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || title.hidden || !caretOnFirstRow(editor) ) { return }
 		e.preventDefault();
 		title.focus();
 		const caret = document.createRange();
@@ -1783,13 +1814,6 @@ function setupPane(el){
 	// focus follows the caret or a click anywhere in the pane
 	el.addEventListener("focusin", () => focusPane(pane));
 	el.addEventListener("mousedown", () => focusPane(pane));
-	pane.editor.addEventListener("input", () => {
-		const tab = tabById(pane.tabId);
-		if ( tab && !tab.dirty ) {
-			tab.dirty = true;
-			renderTabs();
-		}
-	});
 	el.querySelector(".pane-close").addEventListener("click", (e) => { e.stopPropagation(); closePane(pane) });
 	el.querySelector(".pane-head").addEventListener("contextmenu", (e) => openContextMenu(e, [
 		{ label: "Close editor", action: () => closePane(pane), disabled: panes.length < 2 },
@@ -1898,8 +1922,24 @@ function stashPane(pane){
 	rememberPanePosition(pane);
 }
 
+function replacePaneEditor(pane){
+	// the browser's undo history is the page's, not the editor's: kept in the same element, Cmd/Ctrl+Z or vi's u after
+	// opening another document replays the previous document's edits into this one (Safari), and autosave stores them.
+	// Each document gets an editor element of its own, the old one's undo steps go with it
+	const old = pane.editor;
+	const fresh = old.cloneNode(false);
+	const hadFocus = old.contains(document.activeElement);
+	old.replaceWith(fresh);
+	pane.editor = fresh;
+	if ( editorObject === old ) { editorObject = fresh }
+	setupEditorListeners(pane);
+	if ( hadFocus ) { fresh.focus({ preventScroll: true }) }
+}
+
 function loadPane(pane){
 	const tab = tabById(pane.tabId);
+	if ( pane.loadedTabId !== tab.id ) { replacePaneEditor(pane) }
+	pane.loadedTabId = tab.id;
 	let html = tab.html;
 	if ( html === null ) {
 		// the stored document's id stays on the tab, the editor shows only the content (doclinks.js)
