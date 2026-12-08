@@ -109,6 +109,7 @@ function documentHtmlToStore(tab=getActiveTab(), name=getDocumentName(), html=ge
 		stampAuthorship(tab.meta); // workspace.js
 	}
 	if ( !documentFoldsSaved() ) { html = withoutFolds(html) } // folding.js
+	html = documentContentToStore(tab, html); // encrypted with its password (lockeddocs.js)
 	return withDocumentId(html, id, tab?.meta ?? (documentExists(name) ? splitDocumentId(localStorage.getItem(docPrefix + name)).meta : {}));
 }
 

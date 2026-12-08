@@ -29,6 +29,8 @@
  * A document whose metadata has showTitle shows its name as a title above its text, line 0: not part of
  * the text (not in the table of contents, the exports or the word count), editing it renames the document like the
  * name field does, and the other way around. A document's menus show or hide it.
+ * The widget also sets, changes or removes a document's password (lockeddocs.js): a protected document opens locked,
+ * a lock and a password field in its editor, and stays unlocked while its tab is opened.
  */
 const layoutKey = "__layout__";
 const openedTabsKey = "__openedTabs__";
@@ -152,7 +154,7 @@ window.addEventListener("storage", (e) => {
 	if ( e.key?.startsWith(docPrefix) && e.newValue !== null ) {
 		const name = e.key.slice(docPrefix.length);
 		const stored = splitDocumentId(e.newValue);
-		const changed = (t) => stored.html !== paneOfTab(t).editor.innerHTML || JSON.stringify(stored.meta) !== JSON.stringify(t.meta ?? {});
+		const changed = (t) => readableStoredHtml(t, stored.html) !== paneOfTab(t).editor.innerHTML || JSON.stringify(stored.meta) !== JSON.stringify(t.meta ?? {});
 		if ( tabs.some(t => t.name === name && !t.dirty && paneOfTab(t) && changed(t)) ) {
 			reloadDocumentTabs(name);
 		}
@@ -708,7 +710,8 @@ function treeDocumentItem(name, label, depth){
 			null,
 			...checklistFoldMenuItems((change) => names.reduce((n, doc) => n + changeDocument(doc, change), 0)),
 			metadataMenuItem(names.length > 1 ? `${names.length} documents` : name, names.map(storedDocumentMeta),
-				(change) => names.forEach(doc => changeDocument(doc, change)), names.length > 1 ? null : documentIdOf(name), false, names),
+				(change) => names.forEach(doc => changeDocument(doc, change)), names.length > 1 ? null : documentIdOf(name), false, names,
+				names.length > 1 ? null : { name }),
 			null,
 			...moveToFolderMenuItems(names),
 			null,
@@ -973,13 +976,15 @@ function documentMenuItems(tab){
 		if ( tab && tab.id !== focusedPane?.tabId ) { switchToTab(tab.id) }
 		if ( !tab || tab.id === focusedPane?.tabId ) { action() }
 	};
+	// a locked document (lockeddocs.js) has no text to act on until it is unlocked
+	const locked = tabIsLocked(tab);
 	return [
-		{ label: "Search in Document", action: run(() => openFind()) }, // search.js
-		{ label: "Insert or Append HTML", action: run(createInsertHtmlModal) },
-		{ label: "Insert or Append Markdown", action: run(createInsertMarkdownModal) },
-		{ label: "Copy as Markdown", action: run(() => { copyMarkdown(); createNotification("Copied as Markdown!", "info", notificationTimeoutShort) }) },
-		{ label: "Export", action: run(exportDocument) },
-		{ label: "Export as Markdown", action: run(exportMarkdown) },
+		{ label: "Search in Document", action: run(() => openFind()), disabled: locked }, // search.js
+		{ label: "Insert or Append HTML", action: run(createInsertHtmlModal), disabled: locked },
+		{ label: "Insert or Append Markdown", action: run(createInsertMarkdownModal), disabled: locked },
+		{ label: "Copy as Markdown", action: run(() => { copyMarkdown(); createNotification("Copied as Markdown!", "info", notificationTimeoutShort) }), disabled: locked },
+		{ label: "Export", action: run(exportDocument), disabled: locked },
+		{ label: "Export as Markdown", action: run(exportMarkdown), disabled: locked },
 		{ label: "Export as PDF", action: run(generatePDF), disabled: true },
 	];
 }
@@ -1230,8 +1235,10 @@ function duplicateDocuments(names){
 		for ( const name of names.filter(documentExists) ) {
 			const copy = duplicateName(name);
 			const stored = splitDocumentId(localStorage.getItem(docPrefix + name));
-			const html = unsavedDocumentHtml(name) ?? stored.html;
-			const meta = tabs.find(t => t.name === name && t.dirty)?.meta ?? stored.meta;
+			const unsaved = tabs.find(t => t.name === name && t.dirty);
+			// a password protected copy has the same password, its unsaved text encrypted (lockeddocs.js)
+			const html = unsaved ? documentContentToStore(unsaved, unsavedDocumentHtml(name)) : stored.html;
+			const meta = unsaved?.meta ?? stored.meta;
 			localStorage.setItem(docPrefix + copy, withDocumentId(html, newDocumentId(), meta));
 			assignDocumentFolder(copy, folderOfDocument(name));
 			copies.push(copy);
@@ -1283,7 +1290,7 @@ function changeTabDocument(tab, change){
 		}
 		return changed;
 	}
-	if ( tab.html === null ) { return tab.savedName ? changeStoredDocument(tab.savedName, change) : 0 }
+	if ( tab.html === null ) { return tab.savedName ? changeStoredDocument(tab.savedName, change, tab.lock) : 0 }
 	const root = document.createElement("div");
 	root.innerHTML = tab.html;
 	const changed = change(root, tab.meta);
@@ -1297,19 +1304,24 @@ function changeTabDocument(tab, change){
 
 function changeDocument(name, change){
 	const tab = tabs.find(t => t.name === name && (paneOfTab(t) || t.html !== null));
-	return tab ? changeTabDocument(tab, change) : changeStoredDocument(name, change);
+	return tab ? changeTabDocument(tab, change) : changeStoredDocument(name, change, tabs.find(t => t.savedName === name && t.lock)?.lock);
 }
 
-function changeStoredDocument(name, change){
+function changeStoredDocument(name, change, keys=null){
 	// folds aren't saved with documents (Settings > Save folding state): a document that isn't opened stays as it is
 	if ( !documentExists(name) || (change.folds && !documentFoldsSaved()) ) { return 0 }
 	const stored = splitDocumentId(localStorage.getItem(docPrefix + name));
+	// a password protected document (lockeddocs.js): its text is changed only with the keys of its unlocked tab, its
+	// metadata always
+	const locked = isLockedHtml(stored.html);
+	const plain = locked ? decryptDocumentHtml(stored.html, keys) : stored.html;
 	const root = document.createElement("div");
-	root.innerHTML = stored.html;
+	root.innerHTML = plain ?? "";
 	const changed = change(root, stored.meta);
 	if ( !changed ) { return changed }
+	const content = !locked ? root.innerHTML : plain === null ? stored.html : encryptDocumentHtml(root.innerHTML, keys);
 	try {
-		localStorage.setItem(docPrefix + name, withDocumentId(root.innerHTML, stored.id || documentIdOf(name) || newDocumentId(), stored.meta));
+		localStorage.setItem(docPrefix + name, withDocumentId(content, stored.id || documentIdOf(name) || newDocumentId(), stored.meta));
 	} catch ( err ) {
 		informError("Could not save document!", err);
 		return 0;
@@ -1346,8 +1358,9 @@ function tabDocumentMeta(tab){
 }
 
 // the document's metadata widget: its title, scripts, owner, authors, tags and size, for one document or several (the tree's selection)
-function metadataMenuItem(label, metas, changeEach, id=null, disabled=false, names=[label]){
-	return { label: "Document metadata", action: () => openMetadataWidget(label, metas, changeEach, id, names), disabled };
+function metadataMenuItem(label, metas, changeEach, id=null, disabled=false, names=[label], target=null){
+	// target: {tab} or {name}, one document: its password can be set, changed or removed (lockeddocs.js)
+	return { label: "Document metadata", action: () => openMetadataWidget(label, metas, changeEach, id, names, target), disabled };
 }
 
 function metadataAuthors(meta){
@@ -1397,7 +1410,7 @@ function openFolderMetadataWidget(folder){
 	return widget;
 }
 
-function openMetadataWidget(label, metas, changeEach, id=null, names=[label]){
+function openMetadataWidget(label, metas, changeEach, id=null, names=[label], target=null){
 	// compact, like Insert Link: a checkbox or a field with values that differ between the documents is left as it is
 	// unless it is changed
 	closeMetadataWidget();
@@ -1416,6 +1429,13 @@ function openMetadataWidget(label, metas, changeEach, id=null, names=[label]){
 		<label>Owner<input type="text" data-meta="owner" autocomplete="off" spellcheck="false"></label>
 		<label>Authors<input type="text" data-meta="authors" autocomplete="off" spellcheck="false" placeholder="Comma separated"></label>
 		<label>Tags<input type="text" data-meta="tags" autocomplete="off" spellcheck="false" placeholder="Comma separated, e.g. private,home,dog"></label>
+		<div class="metadata-password" hidden>
+			<label class="check"><input type="checkbox" data-password="protect">Password protected</label>
+			<label data-password-field="current" hidden>Current password<input type="password" data-password="current" autocomplete="off"></label>
+			<label data-password-field="new" hidden><span class="metadata-password-label">Password</span><input type="password" data-password="new" autocomplete="new-password"></label>
+			<label data-password-field="repeat" hidden>Repeat password<input type="password" data-password="repeat" autocomplete="new-password"></label>
+			<p class="metadata-password-error small" role="alert" hidden></p>
+		</div>
 		<p class="muted small metadata-size"></p>
 		<p class="muted small metadata-id" hidden>ID <code></code></p>
 		<div class="row">
@@ -1442,12 +1462,15 @@ function openMetadataWidget(label, metas, changeEach, id=null, names=[label]){
 	const touched = new Set();
 	widget.addEventListener("input", (e) => { if ( e.target.dataset.meta ) { touched.add(e.target.dataset.meta) } });
 	widget.addEventListener("change", (e) => { if ( e.target.dataset.meta ) { touched.add(e.target.dataset.meta) } });
-	const save = () => {
+	const passwordChange = setupMetadataPassword(widget, target);
+	const save = async () => {
 		const values = {};
 		for ( const key of touched ) {
 			const input = widget.querySelector(`[data-meta="${key}"]`);
 			values[key] = input.type === "checkbox" ? input.checked : input.value;
 		}
+		// the password first: a wrong current password keeps the widget open
+		if ( !await passwordChange() ) { return }
 		closeMetadataWidget();
 		if ( !Object.keys(values).length ) { return }
 		changeEach((root, meta) => applyMetadata(meta, values));
@@ -1464,6 +1487,54 @@ function openMetadataWidget(label, metas, changeEach, id=null, names=[label]){
 	widget.show();
 	widget.querySelector(`[data-meta="owner"]`).focus();
 	return widget;
+}
+
+function setupMetadataPassword(widget, target){
+	// the widget's password part, one document only (lockeddocs.js); returns a function that applies what was entered,
+	// resolving false when it couldn't (the widget shows why)
+	const section = widget.querySelector(".metadata-password");
+	if ( !target ) { return async () => true }
+	const state = passwordState(target);
+	const input = (key) => section.querySelector(`[data-password="${key}"]`);
+	const field = (key) => section.querySelector(`[data-password-field="${key}"]`);
+	const error = section.querySelector(".metadata-password-error");
+	const box = input("protect");
+	section.hidden = false;
+	box.checked = state.protected;
+	section.querySelector(".metadata-password-label").textContent = state.protected ? "New password" : "Password";
+	if ( state.protected ) { input("new").placeholder = "Leave empty to keep it" }
+	const update = () => {
+		field("current").hidden = !state.protected || state.unlocked;
+		field("new").hidden = !box.checked;
+		field("repeat").hidden = !box.checked;
+	};
+	box.addEventListener("change", update);
+	update();
+	const fail = (message) => {
+		error.textContent = message;
+		error.hidden = false;
+		return false;
+	};
+	let busy = false;
+	return async () => {
+		const protect = box.checked;
+		const password = protect ? input("new").value : "";
+		if ( protect === state.protected && !password ) { return true }
+		if ( protect && !state.protected && !password ) { return fail("Enter a password") }
+		if ( password !== (protect ? input("repeat").value : "") ) { return fail("The passwords don't match") }
+		if ( busy ) { return false }
+		busy = true;
+		widget.classList.add("busy");
+		try {
+			const message = await changeDocumentPassword(target, { protect, current: input("current").value, password });
+			if ( message ) { return fail(message) }
+		} finally {
+			busy = false;
+			widget.classList.remove("busy");
+		}
+		createNotification(protect ? (state.protected ? "Password changed" : "Document is password protected") : "Password removed", "info", notificationTimeoutShort);
+		return true;
+	};
 }
 
 function applyMetadata(meta, values){
@@ -1646,7 +1717,7 @@ function renderTabs(){
 			...documentMenuItems(tab),
 			null,
 			...checklistFoldMenuItems((change) => changeTabDocument(tab, change)),
-			metadataMenuItem(tabLabelName(tab), [tabDocumentMeta(tab)], (change) => changeTabDocument(tab, change), tab.docId),
+			metadataMenuItem(tabLabelName(tab), [tabDocumentMeta(tab)], (change) => changeTabDocument(tab, change), tab.docId, false, undefined, { tab }),
 			null,
 			...tabsPanelMenuItems(),
 		]));
@@ -1730,7 +1801,8 @@ function setupPane(el){
 		null,
 		...checklistFoldMenuItems((change) => tabById(pane.tabId) ? changeTabDocument(tabById(pane.tabId), change) : 0),
 		metadataMenuItem(tabLabelName(tabById(pane.tabId) || {}), [tabDocumentMeta(tabById(pane.tabId))],
-			(change) => tabById(pane.tabId) && changeTabDocument(tabById(pane.tabId), change), tabById(pane.tabId)?.docId, !tabById(pane.tabId)),
+			(change) => tabById(pane.tabId) && changeTabDocument(tabById(pane.tabId), change), tabById(pane.tabId)?.docId, !tabById(pane.tabId),
+			undefined, tabById(pane.tabId) ? { tab: tabById(pane.tabId) } : null),
 	]));
 	// drag an editor by its header onto another editor to swap their places
 	const head = el.querySelector(".pane-head");
@@ -1835,9 +1907,12 @@ function loadPane(pane){
 		html = stored.html;
 		if ( stored.id ) { tab.docId = stored.id }
 		tab.meta = stored.meta;
+		html = openLockedContent(tab, html); // a password protected document (lockeddocs.js)
 	}
 	tab.html = null;
 	pane.editor.innerHTML = html;
+	renderPaneLock(pane, tab);
+	if ( tabIsLocked(tab) ) { return }
 	moveListsOutOfItems(pane.editor);
 	moveHeadingsOutOfLines(pane.editor);
 	moveRulesOutOfLines(pane.editor);

@@ -1844,6 +1844,51 @@ body.show-line-numbers .line-numbers {
 	overflow-wrap: anywhere;
 }
 
+/* password protected documents (lockeddocs.js) */
+.metadata-password {
+	display: flex;
+	flex-direction: column;
+	gap: .5rem;
+}
+.metadata-widget .metadata-password[hidden], .metadata-widget .metadata-password [hidden] {
+	display: none;
+}
+.metadata-password-error, .lock-error {
+	margin: 0;
+	color: var(--danger, #c0392b);
+}
+.metadata-widget.busy, .lock-screen.busy {
+	cursor: progress;
+}
+.editor-pane.locked .editor {
+	display: none;
+}
+.lock-screen {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: .5rem;
+	padding: 2rem 0;
+}
+.lock-screen .lock-icon {
+	width: 1.25rem;
+	height: 1.25rem;
+	flex: none;
+	fill: none;
+	stroke: var(--muted);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.lock-screen .lock-password {
+	width: min(16rem, 100%);
+}
+.lock-screen .lock-error {
+	flex-basis: 100%;
+	text-align: center;
+}
+
 /* sync conflicts: the two versions side by side, stacked on phones */
 .sync-compare-modal {
 	width: min(1100px, calc(100vw - 32px));
