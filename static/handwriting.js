@@ -2,7 +2,8 @@
 // A handwriting document has {type: "handwriting"} in its metadata (doclinks.js) and its content is one hidden div
 // whose data-handwriting holds the drawing as JSON, so saving, autosave, sync, duplicating and password protection
 // work on it as on any document (they read the editor's innerHTML):
-//   {v: 3, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, strokes: [stroke]}]}
+//   {v: 3, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke]}]}
+//   (name: what the user called the page; without one it is "Page 2")
 //   (v2 "pageless" documents, {paper, strokes}, open as Infinite with one page)
 //   stroke: {t: tool, c: "ink" | "#rrggbb", w: width multiplier, p: [[x, y, pressure], ...]}, x and y in the page's px
 // The paper is asked for when the document is created, its pattern and color can be changed later (the toolbar).
@@ -22,6 +23,7 @@ const handwritingPageViewKey = "__handwritingPageView__"; // "stacked" or "singl
 const handwritingPressureKey = "__handwritingPressure__"; // the pen's pressure calibration (this device only)
 const handwritingWheelKey = "__handwritingWheel__"; // the mouse wheel over a canvas: "scroll" or "zoom"
 const handwritingZoomRange = [0.25, 4];
+const handwritingZoomKey = "__handwritingZoom__"; // each document's zoom, by its id (this device only)
 const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
 const handwritingTools = {
 	// base width (px at the M width), how the pressure changes it, the opacity, the caps
@@ -120,6 +122,11 @@ function pageSize(paper){
 	return paper.orientation === "landscape" ? { w: h, h: w } : { w, h };
 }
 
+function cleanPageName(name){
+	// one line, not too long; "" for none
+	return typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+}
+
 function newPageId(){
 	return Math.random().toString(36).slice(2, 10);
 }
@@ -133,7 +140,7 @@ function readHandwriting(editor){
 	let parsed = {};
 	try { parsed = JSON.parse(editor.querySelector("[data-handwriting]")?.dataset.handwriting || "{}") || {} } catch ( err ) {}
 	const paper = normalizePaper(parsed.paper);
-	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), strokes: cleanStrokes(p?.strokes) }));
+	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), name: cleanPageName(p?.name), strokes: cleanStrokes(p?.strokes) }));
 	// strokes drawn before it had pages (pageless) go on the first page
 	if ( !pages.length ) { pages.push({ id: newPageId(), strokes: cleanStrokes(parsed.strokes) }) }
 	return { paper, pages };
@@ -141,7 +148,7 @@ function readHandwriting(editor){
 
 function handwritingJson(doc){
 	const strokes = (list) => list.map(({ t, c, w, p }) => ({ t, c, w, p }));
-	return JSON.stringify({ v: 3, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, strokes: strokes(page.strokes) })) });
+	return JSON.stringify({ v: 3, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes) })) });
 }
 
 function handwritingHtml(doc){
@@ -429,6 +436,33 @@ function renderHandwriting(pane){
 	pane.el.classList.add("handwriting");
 	pane.editor.contentEditable = "false";
 	if ( !pane.editor.querySelector("[data-handwriting]") ) { pane.editor.innerHTML = emptyHandwritingHtml() }
+	const scroll = pane.el.querySelector(".pane-scroll");
+	const doc = readHandwriting(pane.editor);
+	doc.pages.forEach(page => page.strokes.forEach(strokeBounds));
+	const hw = {
+		scroll, doc,
+		pageIndex: 0,
+		zoom: documentZoom(tabById(pane.tabId)),
+		undo: [], redo: [],
+		current: null, currentPage: null, erasing: null, touches: new Map(), panning: null, dragPan: null,
+		view: { x: 0, y: 0, w: 0, h: 0 },
+		observer: new ResizeObserver(() => layoutHandwriting(pane)),
+	};
+	pane.hw = hw;
+	buildHandwritingSurface(pane, hw);
+	hw.observer.observe(scroll);
+	scroll.addEventListener("scroll", () => {
+		if ( pane.hw !== hw ) { return }
+		placeHandwritingCanvas(pane);
+		markCurrentPage();
+	}, { passive: true });
+	layoutHandwriting(pane);
+	if ( typeof scheduleToc !== "undefined" ) { scheduleToc() }
+}
+
+function buildHandwritingSurface(pane, hw){
+	// the surface, its canvases and their input, for the pane's drawing (hw); a fresh one in place of the old one
+	// realigns the pen (realignHandwriting)
 	const surface = document.createElement("div");
 	surface.className = "hw-surface";
 	surface.tabIndex = 0;
@@ -441,26 +475,9 @@ function renderHandwriting(pane){
 	const live = document.createElement("canvas");
 	live.className = "hw-canvas hw-live";
 	surface.append(pagesLayer, base, live);
-	pane.editor.before(surface);
-	const scroll = pane.el.querySelector(".pane-scroll");
-	const doc = readHandwriting(pane.editor);
-	doc.pages.forEach(page => page.strokes.forEach(strokeBounds));
-	const hw = {
-		surface, pagesLayer, base, live, scroll, doc,
-		pageIndex: 0,
-		zoom: clampZoom(tabById(pane.tabId)?.hwZoom ?? 1),
-		undo: [], redo: [],
-		current: null, currentPage: null, erasing: null, touches: new Map(), panning: null, dragPan: null,
-		view: { x: 0, y: 0, w: 0, h: 0 },
-		observer: new ResizeObserver(() => layoutHandwriting(pane)),
-	};
-	pane.hw = hw;
-	hw.observer.observe(scroll);
-	scroll.addEventListener("scroll", () => {
-		if ( pane.hw !== hw ) { return }
-		placeHandwritingCanvas(pane);
-		markCurrentPage();
-	}, { passive: true });
+	const old = hw.surface;
+	old?.isConnected ? old.replaceWith(surface) : pane.editor.before(surface);
+	Object.assign(hw, { surface, pagesLayer, base, live });
 	surface.addEventListener("pointerdown", (e) => handwritingPointerDown(pane, e));
 	surface.addEventListener("pointermove", (e) => handwritingPointerMove(pane, e));
 	surface.addEventListener("pointerup", (e) => handwritingPointerUp(pane, e));
@@ -493,8 +510,38 @@ function renderHandwriting(pane){
 		openHandwritingRadial(pane, e.clientX, e.clientY);
 	});
 	surface.classList.toggle("space-pan", handwritingSpaceHeld);
+	surface.classList.toggle("erasing", handwritingState.tool === "eraser");
+	surface.classList.toggle("selecting", isSelectTool(handwritingState.tool));
+}
+
+function realignHandwriting(pane=focusedPane, notify=false){
+	// what a reload does for the pen, without one: a new surface and canvases, where the page is in view, and the
+	// pen and the keys let go (a Space or a pen the browser lost track of). The drawing, its undo, the zoom, the page
+	// and the selection stay
+	const hw = pane?.hw;
+	if ( !hw ) { return }
+	const left = hw.scroll.scrollLeft;
+	const top = hw.scroll.scrollTop;
+	if ( hw.frame ) { cancelAnimationFrame(hw.frame); hw.frame = 0 }
+	if ( hw.selecting || hw.moving ) { finishSelecting(pane, true) }
+	if ( hw.current || hw.erasing ) { cancelHandwritingStroke(pane) }
+	Object.assign(hw, { pointerId: null, dragPan: null, panning: null, gestureZoom: null, debugAt: null });
+	hw.touches.clear();
+	setSpaceHeld(false);
+	// the page itself never scrolls (the app fills the window): Safari may have
+	const root = document.scrollingElement;
+	if ( root && (root.scrollTop || root.scrollLeft) ) { root.scrollTop = 0; root.scrollLeft = 0 }
+	const focused = hw.surface?.contains(document.activeElement);
+	buildHandwritingSurface(pane, hw);
 	layoutHandwriting(pane);
-	if ( typeof scheduleToc !== "undefined" ) { scheduleToc() }
+	hw.scroll.scrollLeft = left;
+	hw.scroll.scrollTop = top;
+	placeHandwritingCanvas(pane);
+	if ( focused || pane === focusedPane ) { hw.surface.focus({ preventScroll: true }) }
+	if ( notify ) { createNotification("Pen realigned", "info", notificationTimeoutShort) }
+	// a document saved for the first time: its zoom now has an id to go with
+	const tab = tabById(pane.tabId);
+	if ( tab?.hwZoom != null ) { saveDocumentZoom(tab) }
 }
 
 function layoutHandwriting(pane){
@@ -1385,7 +1432,7 @@ function pointToSegment(p, a, b){
 	return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}},
+// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}}, {rename: {page, from, to}},
 // {pages: [before, after]} (pages added, deleted, cloned, moved) or {paper: [before, after]}
 function recordHandwriting(pane, change){
 	pane.hw.undo.push(change);
@@ -1414,6 +1461,7 @@ function applyHandwritingChange(hw, change, undo){
 		if ( change.focus ) { hw.pageIndex = change.focus[undo ? 0 : 1] }
 	}
 	if ( change.paper ) { hw.doc.paper = { ...change.paper[undo ? 0 : 1] } }
+	if ( change.rename ) { change.rename.page.name = undo ? change.rename.from : change.rename.to }
 	if ( change.move ) {
 		const { strokes, dx, dy } = change.move;
 		shiftStrokes(strokes, undo ? -dx : dx, undo ? -dy : dy);
@@ -1483,6 +1531,28 @@ function handwritingKeydown(pane, e){
 }
 
 // zoom: the drawing bigger or smaller on the screen (what is stored stays in the page's px); kept by the tab
+// each document keeps its zoom on this device, as it keeps where it was scrolled to (by its id: a rename keeps it)
+function documentZoom(tab){
+	if ( !tab ) { return 1 }
+	if ( tab.hwZoom == null && tab.docId ) { tab.hwZoom = readJsonSetting(handwritingZoomKey)[tab.docId] }
+	return clampZoom(tab.hwZoom ?? 1);
+}
+
+function saveDocumentZoom(tab){
+	// a moment after the wheel stops (each document's own moment); a document not saved yet keeps it in its tab
+	// until it has an id
+	clearTimeout(tab.hwZoomTimer);
+	tab.hwZoomTimer = setTimeout(() => {
+		if ( !tab.docId || !validateUserConsent(false) ) { return }
+		try {
+			const zooms = readJsonSetting(handwritingZoomKey);
+			const zoom = clampZoom(tab.hwZoom ?? 1);
+			if ( zoom === 1 ) { delete zooms[tab.docId] } else { zooms[tab.docId] = zoom }
+			localStorage.setItem(handwritingZoomKey, JSON.stringify(zooms));
+		} catch ( err ) {}
+	}, 300);
+}
+
 function clampZoom(zoom){
 	return Math.min(handwritingZoomRange[1], Math.max(handwritingZoomRange[0], Number(zoom) || 1));
 }
@@ -1501,7 +1571,10 @@ function zoomHandwriting(pane, zoom, clientX=null, clientY=null){
 	const local = [(at[0] - page.x) / page.scale, (at[1] - page.y) / page.scale];
 	hw.zoom = zoom;
 	const tab = tabById(pane.tabId);
-	if ( tab ) { tab.hwZoom = zoom }
+	if ( tab ) {
+		tab.hwZoom = zoom;
+		saveDocumentZoom(tab);
+	}
 	layoutHandwriting(pane);
 	const rect = hw.surface.getBoundingClientRect();
 	const left = rect.left - scrollRect.left + hw.scroll.scrollLeft + page.x + local[0] * page.scale;
@@ -1558,7 +1631,8 @@ function openHandwritingRadial(pane, x, y){
 	const size = 264;
 	const margin = 8;
 	radial.style.left = `${Math.round(Math.min(window.innerWidth - size / 2 - margin, Math.max(size / 2 + margin, x)))}px`;
-	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin, Math.max(size / 2 + margin, y)))}px`;
+	// (room under it for "Realign pen")
+	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin - 40, Math.max(size / 2 + margin, y)))}px`;
 	radial.addEventListener("contextmenu", (e) => e.preventDefault());
 	radial.addEventListener("keydown", (e) => {
 		if ( e.key === "Escape" ) {
@@ -1652,7 +1726,18 @@ function renderHandwritingRadial(){
 	center.title = "Close (Esc)";
 	center.setAttribute("aria-label", "Close");
 	center.addEventListener("click", () => closeHandwritingRadial(true));
-	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center);
+	// below the circle: what a reload would do for the pen
+	const realign = document.createElement("button");
+	realign.type = "button";
+	realign.className = "hw-radial-realign small-btn";
+	realign.textContent = "Realign pen";
+	realign.title = "The ink lands away from the pen? This puts it back under it (as reloading the page would, Save does it too)";
+	realign.addEventListener("click", () => {
+		const target = handwritingRadial.pane;
+		closeHandwritingRadial();
+		realignHandwriting(target, true);
+	});
+	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center, realign);
 }
 
 document.addEventListener("pointerdown", (e) => {
@@ -1753,7 +1838,7 @@ function clonePage(index, pane=focusedPane){
 	const hw = pane?.hw;
 	const source = hw?.doc.pages[index];
 	if ( !source ) { return }
-	const copy = { id: newPageId(), strokes: source.strokes.map(s => strokeBounds({ t: s.t, c: s.c, w: s.w, p: s.p.map(p => p.slice()) })) };
+	const copy = { id: newPageId(), name: source.name || "", strokes: source.strokes.map(s => strokeBounds({ t: s.t, c: s.c, w: s.w, p: s.p.map(p => p.slice()) })) };
 	changePages(pane, pages => pages.splice(index + 1, 0, copy), index + 1);
 	goToPage(index + 1, pane);
 }
@@ -1799,7 +1884,7 @@ function renderHandwritingPages(){
 	if ( !hw ) { handwritingPagesSignature = null; return false }
 	const paper = hw.doc.paper;
 	const colors = paperColors(hw);
-	const signature = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + p.strokes.length + ":" + thumbRevision(p)).join();
+	const signature = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + (p.name || "") + ":" + p.strokes.length + ":" + thumbRevision(p)).join();
 	const lists = document.querySelectorAll("#file-tree .toc-list, #toc-panel .toc-list, #doc-window-toc .toc-list");
 	if ( signature === handwritingPagesSignature && [...lists].every(l => l.querySelector(".hw-page-row")) ) { markCurrentPage(); return true }
 	handwritingPagesSignature = signature;
@@ -1842,7 +1927,7 @@ function pageRow(hw, page, i, size, colors){
 	const row = document.createElement("button");
 	row.className = "tree-row toc-row hw-page-row";
 	row.dataset.page = i;
-	row.title = `Page ${i + 1}`;
+	row.title = page.name ? `${page.name} (page ${i + 1}); double-click to rename` : `Page ${i + 1}; double-click to rename`;
 	row.draggable = true;
 	const thumb = document.createElement("canvas");
 	thumb.className = "hw-thumb";
@@ -1862,10 +1947,14 @@ function pageRow(hw, page, i, size, colors){
 	drawStrokes(ctx, page.strokes, colors.ink);
 	const label = document.createElement("span");
 	label.className = "tree-label";
-	label.textContent = `Page ${i + 1}`;
+	fillPageLabel(label, page, i);
 	row.append(thumb, label);
 	row.addEventListener("click", () => goToPage(i));
-	row.addEventListener("contextmenu", (e) => openContextMenu(e, pageMenuItems(i)));
+	row.addEventListener("dblclick", (e) => {
+		e.preventDefault();
+		startRenamingPage(row, i);
+	});
+	row.addEventListener("contextmenu", (e) => openContextMenu(e, pageMenuItems(i, row)));
 	row.addEventListener("dragstart", (e) => {
 		e.dataTransfer.setData("application/x-writejs-page", String(i));
 		e.dataTransfer.effectAllowed = "move";
@@ -1894,10 +1983,71 @@ function pageRow(hw, page, i, size, colors){
 	return li;
 }
 
-function pageMenuItems(i){
+function fillPageLabel(label, page, i){
+	// "Sketches 2": the user's name, then the page's number in light gray; without a name "Page 2"
+	if ( !page.name ) {
+		label.textContent = `Page ${i + 1}`;
+		return;
+	}
+	const name = document.createElement("span");
+	name.className = "hw-page-name";
+	name.textContent = page.name;
+	const index = document.createElement("span");
+	index.className = "hw-page-index";
+	index.textContent = String(i + 1);
+	label.replaceChildren(name, " ", index);
+}
+
+function startRenamingPage(row, i){
+	// the name typed in the row: Enter or leaving it renames, Esc doesn't, an empty name brings "Page 2" back
+	const hw = focusedPane?.hw;
+	const page = hw?.doc.pages[i];
+	if ( !page || !row?.isConnected || row.parentElement.querySelector(".hw-page-rename") ) { return }
+	const input = document.createElement("input");
+	input.type = "text";
+	input.className = "hw-page-rename";
+	input.value = page.name || "";
+	input.placeholder = `Page ${i + 1}`;
+	input.maxLength = 80;
+	input.setAttribute("aria-label", `Name of page ${i + 1}`);
+	row.classList.add("renaming");
+	row.after(input);
+	let done = false;
+	const finish = (save) => {
+		if ( done ) { return }
+		done = true;
+		const name = input.value;
+		input.remove();
+		row.classList.remove("renaming");
+		if ( save ) { renamePage(i, name) }
+	};
+	input.addEventListener("keydown", (e) => {
+		e.stopPropagation(); // not the side bar's or vi's keys
+		if ( e.key === "Enter" ) { e.preventDefault(); finish(true) }
+		if ( e.key === "Escape" ) { e.preventDefault(); finish(false) }
+	});
+	input.addEventListener("blur", () => finish(true));
+	input.addEventListener("click", (e) => e.stopPropagation());
+	input.focus();
+	input.select();
+}
+
+function renamePage(index, name, pane=focusedPane){
+	const hw = pane?.hw;
+	const page = hw?.doc.pages[index];
+	if ( !page ) { return }
+	const to = cleanPageName(name);
+	const from = page.name || "";
+	if ( to === from ) { return }
+	page.name = to;
+	recordHandwriting(pane, { rename: { page, from, to } });
+}
+
+function pageMenuItems(i, row=null){
 	const count = focusedPane?.hw?.doc.pages.length || 0;
 	return [
 		{ label: "Go to page", action: () => goToPage(i) },
+		{ label: "Rename page", action: () => startRenamingPage(row || document.querySelector(`.hw-page-row[data-page="${i}"]`), i) },
 		{ label: "Add page after", action: () => addPage(i) },
 		{ label: "Clone page", action: () => clonePage(i) },
 		null,
@@ -2055,6 +2205,7 @@ function setupHandwritingToolbar(){
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
 	document.getElementById("tb-hw-add-page")?.addEventListener("click", () => focusedPane?.hw && addPage(currentPageIndex(focusedPane.hw)));
 	// the zoom's widget (it opens as the other selects of the toolbar do): it stays open for another step
+	document.getElementById("tb-hw-realign")?.addEventListener("click", () => realignHandwriting(focusedPane, true));
 	document.getElementById("tb-hw-zoom-out")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom / 1.25));
 	document.getElementById("tb-hw-zoom-in")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom * 1.25));
 	document.getElementById("tb-hw-zoom-reset")?.addEventListener("click", (e) => {

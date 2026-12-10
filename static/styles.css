@@ -3294,3 +3294,33 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 .hw-sheet-options[hidden] {
 	display: none;
 }
+/* the circle's "Realign pen", just under it */
+.hw-radial-realign.small-btn {
+	position: absolute;
+	left: 50%;
+	top: calc(100% + 8px);
+	transform: translateX(-50%);
+	white-space: nowrap;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, .2);
+}
+/* a page's name in the side bar, its number after it in light gray (handwriting.js) */
+.hw-page-row .hw-page-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.hw-page-row .hw-page-index {
+	color: var(--muted);
+	opacity: .75;
+	font-variant-numeric: tabular-nums;
+}
+.hw-page-row.renaming .tree-label {
+	visibility: hidden;
+}
+.hw-page-rename {
+	display: block;
+	width: calc(100% - 1rem);
+	margin: -1.6rem .5rem .4rem;
+	position: relative;
+	font-size: .8rem;
+	padding: .1rem .3rem;
+}

@@ -947,6 +947,8 @@ function saveDocumentToLocalStorage(){
 	} catch ( err ) {
 		informError("Could not save document!", err)
 	}
+	// a handwriting document's pen is realigned, as a reload would (handwriting.js)
+	if ( typeof realignHandwriting !== "undefined" && focusedPane?.hw ) { realignHandwriting(focusedPane) }
 	try{
 		createNotification(`Document '${documentNameValue}' saved!`, "info");
 	} catch ( err ) {
@@ -1493,7 +1495,8 @@ function simulateEnter() {
 function isDeviceOnlyKey(key){
 	// state of this device that never goes to the cloud or a notebook backup
 	// (the workspace.js keys are looked up on call, that file loads after this one)
-	return [userLoggedInKey, syncPendingKey, syncBaseKey, cloudSyncKey, viModeKey, viEscButtonKey, viHistoryKey, openedTabsKey, openedEditorsKey, tocSplitKey, treeWidthKey, treeWidthMobileKey, treeHeightKey, treePinnedKey, layoutKey, tocWidthKey, tocHeightKey, docPositionsKey, tocFoldsKey, cronExecutorKey, cronLastTickKey, cronLocalKey, scriptSecretsKey, "__caretTrace__", "__caretTraceLog__"].includes(key); // the caret trace: carettrace.js
+	return [userLoggedInKey, syncPendingKey, syncBaseKey, cloudSyncKey, viModeKey, viEscButtonKey, viHistoryKey, openedTabsKey, openedEditorsKey, tocSplitKey, treeWidthKey, treeWidthMobileKey, treeHeightKey, treePinnedKey, layoutKey, tocWidthKey, tocHeightKey, docPositionsKey, tocFoldsKey, cronExecutorKey, cronLastTickKey, cronLocalKey, scriptSecretsKey, "__caretTrace__", "__caretTraceLog__",
+		"__handwritingZoom__", "__handwritingPressure__", "__handwritingDebug__"].includes(key); // the caret trace: carettrace.js; handwriting.js
 }
 
 function getAllLocalStorageItems() {

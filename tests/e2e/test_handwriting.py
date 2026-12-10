@@ -918,3 +918,134 @@ def test_pen_diagnostics_crosshair(app):
 	assert info["surfaceScroll"] == [0, 0]
 	assert not info["viewStale"]
 	assert strokes(app) == []  # hovering draws nothing
+
+
+# "Realign pen", and Save: a fresh surface, as a reload would give
+def test_realign_pen_rebuilds_the_surface_and_keeps_the_drawing(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	mouse_stroke(app, [(260, 200), (320, 220)])
+	app.evaluate("zoomHandwriting(focusedPane, 1.5)")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 300")
+	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
+	app.keyboard.down(" ")  # a Space the browser lost track of
+	app.click("#tb-hw-realign")
+	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface && !window.__oldSurface.isConnected")
+	assert app.locator(".editor-pane.focused .hw-surface").count() == 1
+	assert not app.evaluate("handwritingSpaceHeld")
+	app.keyboard.up(" ")
+	assert app.evaluate("focusedPane.hw.zoom") == 1.5
+	assert app.evaluate("focusedPane.hw.scroll.scrollTop") == 300
+	assert len(strokes(app)) == 1
+	app.evaluate("window.__first = focusedPane.hw.doc.pages.flatMap(p => p.strokes)[0]")
+	# undo still works on what was drawn before
+	app.click("#tb-hw-undo")
+	assert strokes(app) == []
+	app.click("#tb-hw-redo")
+	# the new surface draws under the pointer
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 300, box["y"] + 500)
+	app.mouse.down()
+	app.mouse.move(box["x"] + 350, box["y"] + 500, steps=3)
+	app.mouse.up()
+	at = app.evaluate("""(() => {
+		const hw = focusedPane.hw; const r = hw.surface.getBoundingClientRect();
+		const all = hw.doc.pages.flatMap(page => page.strokes.map(st => [page, st]));
+		const [page, st] = all.find(([, st]) => st.p.length > 1 && st !== window.__first) ;
+		const q = st.p[0];
+		return [page.x + q[0] * page.scale + r.left, page.y + q[1] * page.scale + r.top];
+	})()""")
+	assert at == pytest.approx([box["x"] + 300, box["y"] + 500], abs=1.5)
+	# from the circle, and on Save
+	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
+	app.mouse.click(box["x"] + 300, box["y"] + 300, button="right")
+	app.click(".hw-radial .hw-radial-realign")
+	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface")
+	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
+	app.click("#save-btn")
+	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface")
+
+
+def test_zoom_is_kept_per_document(app):
+	new_handwriting(app, name="one")
+	app.evaluate("zoomHandwriting(focusedPane, 2)")
+	new_handwriting(app, name="two")
+	assert app.evaluate("focusedPane.hw.zoom") == 1
+	app.evaluate("zoomHandwriting(focusedPane, 0.5)")
+	app.wait_for_timeout(400)
+	zooms = json.loads(app.evaluate("localStorage.getItem('__handwritingZoom__')"))
+	assert sorted(zooms.values()) == [0.5, 2]
+	assert app.evaluate("isDeviceOnlyKey('__handwritingZoom__')")
+	# after a reload
+	app.reload()
+	app.evaluate("openDocumentInTab('one')")
+	app.wait_for_selector(SURFACE)
+	assert app.evaluate("focusedPane.hw.zoom") == 2
+	app.evaluate("openDocumentInTab('two')")
+	app.wait_for_selector(SURFACE)
+	assert app.evaluate("focusedPane.hw.zoom") == 0.5
+	# back to 100%: forgotten
+	app.evaluate("zoomHandwriting(focusedPane, 1)")
+	app.wait_for_timeout(400)
+	assert len(json.loads(app.evaluate("localStorage.getItem('__handwritingZoom__')"))) == 1
+
+
+# naming the pages
+def page_label(page, i):
+	return page.locator("#file-tree .hw-page-row").nth(i).locator(".tree-label")
+
+
+def test_pages_can_be_named(app):
+	new_handwriting(app, size="A6")
+	app.click("#tb-hw-add-page")
+	open_pages(app)
+	assert page_label(app, 1).text_content() == "Page 2"
+	# double-click: the name typed in place
+	app.locator("#file-tree .hw-page-row").nth(0).dblclick()
+	field = app.locator("#file-tree .hw-page-rename")
+	assert field.is_visible()
+	assert field.get_attribute("placeholder") == "Page 1"
+	field.fill("  Sketches   of birds ")
+	field.press("Enter")
+	assert page_label(app, 0).locator(".hw-page-name").text_content() == "Sketches of birds"
+	assert page_label(app, 0).locator(".hw-page-index").text_content() == "1"
+	assert page_label(app, 1).text_content() == "Page 2"
+	# its number in light gray
+	name_color = app.evaluate("getComputedStyle(document.querySelector('#file-tree .hw-page-name')).color")
+	index_color = app.evaluate("getComputedStyle(document.querySelector('#file-tree .hw-page-index')).color")
+	assert name_color != index_color
+	# saved with the document
+	app.click("#save-btn")
+	assert stored_data(app)["pages"][0]["name"] == "Sketches of birds"
+	assert "name" not in stored_data(app)["pages"][1]
+	# undo, redo
+	app.click("#tb-hw-undo")
+	assert page_label(app, 0).text_content() == "Page 1"
+	app.click("#tb-hw-redo")
+	assert page_label(app, 0).locator(".hw-page-name").text_content() == "Sketches of birds"
+	# Esc leaves it as it was
+	app.locator("#file-tree .hw-page-row").nth(0).dblclick()
+	app.locator("#file-tree .hw-page-rename").fill("Nope")
+	app.locator("#file-tree .hw-page-rename").press("Escape")
+	assert page_label(app, 0).locator(".hw-page-name").text_content() == "Sketches of birds"
+	# from the right-click menu; cloned with its name, its own number
+	app.locator("#file-tree .hw-page-row").nth(1).click(button="right")
+	app.locator("#context-menu button", has_text="Rename page").click()
+	app.locator("#file-tree .hw-page-rename").fill("Notes")
+	app.locator("#file-tree .hw-page-rename").press("Enter")
+	app.locator("#file-tree .hw-page-row").nth(1).click(button="right")
+	app.locator("#context-menu button", has_text="Clone page").click()
+	assert page_label(app, 2).locator(".hw-page-name").text_content() == "Notes"
+	assert page_label(app, 2).locator(".hw-page-index").text_content() == "3"
+	# empty: back to "Page 1"
+	app.locator("#file-tree .hw-page-row").nth(0).dblclick()
+	app.locator("#file-tree .hw-page-rename").fill("")
+	app.locator("#file-tree .hw-page-rename").press("Enter")
+	assert page_label(app, 0).text_content() == "Page 1"
+	# kept after opening the document again
+	app.click("#save-btn")
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.name)") == ["", "Notes", "Notes"]
