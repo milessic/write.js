@@ -29,7 +29,7 @@ const handwritingZoomKey = "__handwritingZoom__"; // each document's zoom, by it
 const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
 const handwritingTools = {
 	// base width (px at the M width), how the pressure changes it, the opacity, the caps
-	pencil:      { label: "Pencil",      width: 1.8, pressure: [0.45, 1.25], alpha: 0.8,  round: true },
+	pencil:      { label: "Pencil",      width: 2, pressure: [0.5, 1.25], alpha: 0.85, round: true, grain: true },
 	ballpen:     { label: "Ballpen",     width: 2.2, pressure: [0.8, 1.2],   alpha: 1,    round: true },
 	marker:      { label: "Marker",      width: 7,   pressure: [0.85, 1.15], alpha: 1,    round: true },
 	highlighter: { label: "Highlighter", width: 18,  pressure: [1, 1],       alpha: 0.35, round: false },
@@ -985,17 +985,92 @@ function pointInShape(stroke, [x, y]){
 	return ((x - x0 - rx) / rx) ** 2 + ((y - y0 - ry) / ry) ** 2 <= 1;
 }
 
+// the pencil's graphite: a grain of the paper's tooth, the same tile under every stroke (seeded: it doesn't shimmer when redrawn)
+const handwritingGrainSize = 128; // the tile's pixels, at half a page px each
+let handwritingGrainMask = null;
+const handwritingGrainTiles = new Map();
+function grainMask(){
+	if ( handwritingGrainMask ) { return handwritingGrainMask }
+	const n = handwritingGrainSize;
+	let seed = 1234567;
+	const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+	// value noise, wrapping at the tile's edges: coarse blotches (the paper's tooth) and fine speckles (the graphite)
+	const lattice = (cells) => {
+		const values = Array.from({ length: cells * cells }, random);
+		const at = (x, y) => values[(y % cells) * cells + (x % cells)];
+		return (x, y) => {
+			const fx = x / n * cells, fy = y / n * cells;
+			const x0 = Math.floor(fx), y0 = Math.floor(fy);
+			const tx = fx - x0, ty = fy - y0;
+			const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+			const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+			const bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+			return top + (bottom - top) * sy;
+		};
+	};
+	const tooth = lattice(32);
+	const fine = lattice(64);
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = n;
+	const g = canvas.getContext("2d");
+	const image = g.createImageData(n, n);
+	for ( let y = 0; y < n; y++ ) {
+		for ( let x = 0; x < n; x++ ) {
+			// the tooth's peaks take the graphite, its valleys stay paper; a speck of noise on every pixel
+			const v = tooth(x, y) * 0.55 + fine(x, y) * 0.3 + random() * 0.35;
+			const a = Math.min(1, Math.max(0, (v - 0.32) * 1.9));
+			const i = (y * n + x) * 4;
+			image.data[i] = image.data[i + 1] = image.data[i + 2] = 255;
+			image.data[i + 3] = Math.round(a * 255);
+		}
+	}
+	g.putImageData(image, 0, 0);
+	return handwritingGrainMask = canvas;
+}
+
+function grainPattern(ctx, color){
+	// the mask in the stroke's color, one tile per color
+	let tile = handwritingGrainTiles.get(color);
+	if ( !tile ) {
+		tile = document.createElement("canvas");
+		tile.width = tile.height = handwritingGrainSize;
+		const g = tile.getContext("2d");
+		g.drawImage(grainMask(), 0, 0);
+		g.globalCompositeOperation = "source-in";
+		g.fillStyle = color;
+		g.fillRect(0, 0, tile.width, tile.height);
+		if ( handwritingGrainTiles.size > 32 ) { handwritingGrainTiles.clear() }
+		handwritingGrainTiles.set(color, tile);
+	}
+	const pattern = ctx.createPattern(tile, "repeat");
+	pattern.setTransform?.(new DOMMatrix().scale(0.5));
+	return pattern;
+}
+
 function drawStroke(ctx, stroke, ink){
 	if ( stroke.t === "shape" ) { return drawShape(ctx, stroke, ink) }
-	// the stroke's outline, with each point as wide as its pressure, filled once: its own overlaps don't darken
 	const tool = handwritingTools[stroke.t] || handwritingTools.ballpen;
+	const color = stroke.c === "ink" ? ink : stroke.c;
+	if ( !tool.grain ) { return fillStrokeOutline(ctx, stroke, tool, color, tool.alpha, 1) }
+	// the pencil: graphite on the paper's grain, lighter as it's pressed lighter; a faint halo, a denser core
 	const points = stroke.p;
-	ctx.globalAlpha = tool.alpha;
-	ctx.fillStyle = stroke.c === "ink" ? ink : stroke.c;
+	const pressure = points.reduce((sum, p) => sum + p[2], 0) / (points.length || 1);
+	const alpha = tool.alpha * (0.7 + 0.45 * pressure);
+	const pattern = grainPattern(ctx, color);
+	fillStrokeOutline(ctx, stroke, tool, pattern, Math.min(1, alpha * 0.85), 1);
+	fillStrokeOutline(ctx, stroke, tool, pattern, Math.min(1, alpha), 0.55);
+}
+
+function fillStrokeOutline(ctx, stroke, tool, fill, alpha, scale){
+	// the stroke's outline, with each point as wide as its pressure (times scale), filled once: its own overlaps don't darken
+	const points = stroke.p;
+	const radius = (p) => strokeRadius(stroke, p) * scale;
+	ctx.globalAlpha = alpha;
+	ctx.fillStyle = fill;
 	ctx.beginPath();
 	if ( points.length === 1 ) {
 		const [x, y, p] = points[0];
-		const r = strokeRadius(stroke, p);
+		const r = radius(p);
 		tool.round ? ctx.arc(x, y, r, 0, Math.PI * 2) : ctx.rect(x - r / 3, y - r, r * 2 / 3, r * 2);
 		ctx.fill();
 		ctx.globalAlpha = 1;
@@ -1012,7 +1087,7 @@ function drawStroke(ctx, stroke, ink){
 		const length = Math.hypot(dx, dy) || 1;
 		const nx = -dy / length;
 		const ny = dx / length;
-		const r = strokeRadius(stroke, points[i][2]);
+		const r = radius(points[i][2]);
 		left.push([points[i][0] + nx * r, points[i][1] + ny * r]);
 		right.push([points[i][0] - nx * r, points[i][1] - ny * r]);
 		angles.push(Math.atan2(ny, nx));
@@ -1021,13 +1096,13 @@ function drawStroke(ctx, stroke, ink){
 	ctx.moveTo(left[0][0], left[0][1]);
 	smoothThrough(ctx, left);
 	if ( tool.round ) {
-		ctx.arc(points[last][0], points[last][1], strokeRadius(stroke, points[last][2]), angles[last], angles[last] - Math.PI, true);
+		ctx.arc(points[last][0], points[last][1], radius(points[last][2]), angles[last], angles[last] - Math.PI, true);
 	} else {
 		ctx.lineTo(right[last][0], right[last][1]);
 	}
 	smoothThrough(ctx, right.slice().reverse());
 	if ( tool.round ) {
-		ctx.arc(points[0][0], points[0][1], strokeRadius(stroke, points[0][2]), angles[0] + Math.PI, angles[0], true);
+		ctx.arc(points[0][0], points[0][1], radius(points[0][2]), angles[0] + Math.PI, angles[0], true);
 	}
 	ctx.closePath();
 	ctx.fill();
@@ -2363,10 +2438,8 @@ function renderHandwritingToolbar(){
 	if ( undo ) { undo.disabled = !hw?.undo.length }
 	if ( redo ) { redo.disabled = !hw?.redo.length }
 	const percent = `${Math.round((hw?.zoom ?? 1) * 100)}%`;
-	for ( const id of ["tb-hw-zoom", "tb-hw-zoom-value"] ) {
-		const el = document.getElementById(id);
-		if ( el && el.textContent !== percent ) { el.textContent = percent }
-	}
+	const zoomValue = document.getElementById("tb-hw-zoom");
+	if ( zoomValue && zoomValue.textContent !== percent ) { zoomValue.textContent = percent }
 	renderShapesMenu(tool);
 	const zoomOut = document.getElementById("tb-hw-zoom-out");
 	const zoomIn = document.getElementById("tb-hw-zoom-in");
@@ -2553,15 +2626,11 @@ function setupHandwritingToolbar(){
 	document.getElementById("tb-hw-prev")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) - 1));
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
 	document.getElementById("tb-hw-add-page")?.addEventListener("click", () => focusedPane?.hw && addPage(currentPageIndex(focusedPane.hw)));
-	// the zoom's widget (it opens as the other selects of the toolbar do): it stays open for another step
 	setupShapesMenu(close);
 	document.getElementById("tb-hw-realign")?.addEventListener("click", () => realignHandwriting(focusedPane, true));
 	document.getElementById("tb-hw-zoom-out")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom / 1.25));
 	document.getElementById("tb-hw-zoom-in")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom * 1.25));
-	document.getElementById("tb-hw-zoom-reset")?.addEventListener("click", (e) => {
-		zoomHandwriting(focusedPane, 1);
-		close(e.target.closest(".block-select"));
-	});
+	document.getElementById("tb-hw-zoom")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, 1));
 	// the highlighter's own colors next to the pens' ones
 	const grid = document.getElementById("tb-hw-swatches");
 	if ( grid && !grid.children.length ) {

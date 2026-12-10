@@ -232,26 +232,23 @@
 					<button class="small-btn block-select-btn" title="Paper: background, color, page size" aria-label="Paper" aria-haspopup="menu" aria-expanded="false"><span>Paper</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 					<div class="menu block-select-menu hw-paper-menu" id="tb-hw-paper-menu" role="menu" aria-label="Paper"></div>
 				</div>
-				<!-- a document with pages: which one, and another one -->
-				<span class="toolbar-sep handwriting-tool hw-page-tool" aria-hidden="true"></span>
-				<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-prev" title="Previous page" aria-label="Previous page">‹</button>
-				<span class="handwriting-tool hw-page-tool hw-page-label muted small" id="tb-hw-page-label" aria-live="polite">1 / 1</span>
-				<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-next" title="Next page" aria-label="Next page">›</button>
-				<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-add-page" title="Add a page after this one" aria-label="Add page">+ Page</button>
-				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
-				<button class="small-btn handwriting-tool" id="tb-hw-realign" title="Realign pen: the ink lands away from the pen? This puts it back under it, as reloading the page would (Save does it too)" aria-label="Realign pen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
-				<div class="block-select handwriting-tool" id="tb-hw-zoom-select">
-					<button class="small-btn block-select-btn hw-zoom" id="tb-hw-zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0)" aria-label="Zoom" aria-haspopup="menu" aria-expanded="false">100%</button>
-					<div class="menu block-select-menu hw-zoom-menu" role="menu" aria-label="Zoom">
-						<div class="hw-zoom-row">
-							<button class="small-btn" id="tb-hw-zoom-out" role="menuitem" title="Zoom out (Ctrl+-)" aria-label="Zoom out">−</button>
-							<span class="hw-zoom-value" id="tb-hw-zoom-value" aria-live="polite">100%</span>
-							<button class="small-btn" id="tb-hw-zoom-in" role="menuitem" title="Zoom in (Ctrl+=)" aria-label="Zoom in">+</button>
-						</div>
-						<button role="menuitem" id="tb-hw-zoom-reset" title="Ctrl+0">Reset to 100%</button>
-					</div>
-				</div>
 </div>
+		</div>
+		<!-- a handwriting document's view: its pages, the zoom and Realign pen, floating at the editors' bottom left
+		     (handwriting.js) -->
+		<div class="hw-float-bar" id="hw-float-bar" role="toolbar" aria-label="Pages and zoom">
+			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-prev" title="Previous page" aria-label="Previous page">‹</button>
+			<span class="handwriting-tool hw-page-tool hw-page-label muted small" id="tb-hw-page-label" aria-live="polite">1 / 1</span>
+			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-next" title="Next page" aria-label="Next page">›</button>
+			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-add-page" title="Add a page after this one" aria-label="Add page">+ Page</button>
+			<span class="hw-float-sep hw-page-tool" aria-hidden="true"></span>
+			<button class="small-btn handwriting-tool" id="tb-hw-realign" title="Realign pen: the ink lands away from the pen? This puts it back under it, as reloading the page would (Save does it too)" aria-label="Realign pen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
+			<!-- the zoom: one button, − on its left, + on its right; the value between them resets to 100% -->
+			<div class="small-btn handwriting-tool hw-zoom" id="tb-hw-zoom-group" role="group" aria-label="Zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0)">
+				<button class="hw-zoom-step" id="tb-hw-zoom-out" title="Zoom out (Ctrl+-)" aria-label="Zoom out">−</button>
+				<button class="hw-zoom-value" id="tb-hw-zoom" title="Reset to 100% (Ctrl+0)" aria-label="Zoom, reset to 100%" aria-live="polite">100%</button>
+				<button class="hw-zoom-step" id="tb-hw-zoom-in" title="Zoom in (Ctrl+=)" aria-label="Zoom in">+</button>
+			</div>
 		</div>
 		<!-- search in the focused document: the menu or Ctrl+F / Cmd+F (search.js) -->
 		<div class="find-bar" id="find-bar" role="search" aria-label="Search in document" hidden>

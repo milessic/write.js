@@ -154,8 +154,8 @@ def test_canvas_fills_the_editor_and_grows_with_the_drawing(app):
 	empty = size()
 	assert empty["w"] >= empty["sw"] - 2 and empty["h"] >= empty["sh"] - 120
 	assert empty["scroll"] <= empty["sh"] + 1
-	# a stroke near the bottom: room to draw further down, but not to the right
-	mouse_stroke(app, [(60, empty["h"] - 20), (90, empty["h"] - 10)])
+	# a stroke near the bottom (right of the floating pages / zoom bar): room to draw further down, but not to the right
+	mouse_stroke(app, [(420, empty["h"] - 20), (450, empty["h"] - 10)])
 	grown = size()
 	assert grown["h"] > empty["h"] + empty["sh"] / 3
 	assert grown["w"] == empty["w"]
@@ -504,7 +504,6 @@ def test_wheel_scrolls_or_zooms_as_set(app):
 	app.wait_for_function("focusedPane.hw.zoom > 1")
 	assert app.text_content("#tb-hw-zoom") == f"{round(zoom(app) * 100)}%"
 	app.click("#tb-hw-zoom")
-	app.click("#tb-hw-zoom-reset")
 	assert zoom(app) == 1
 	assert app.text_content("#tb-hw-zoom") == "100%"
 	# zoom: the wheel zooms
@@ -764,19 +763,22 @@ def test_margins_on_the_left_or_right_only(app):
 # the zoom's widget
 def test_zoom_widget(app):
 	new_handwriting(app)
-	app.click("#tb-hw-zoom")
-	assert app.locator(".hw-zoom-menu").is_visible()
+	# one button: − on its left, the value, + on its right
+	group = app.locator("#tb-hw-zoom-group")
+	assert [b.get_attribute("id") for b in group.locator("button").all()] == ["tb-hw-zoom-out", "tb-hw-zoom", "tb-hw-zoom-in"]
+	out_box, in_box = app.locator("#tb-hw-zoom-out").bounding_box(), app.locator("#tb-hw-zoom-in").bounding_box()
+	assert out_box["x"] < in_box["x"]
 	app.click("#tb-hw-zoom-in")
 	assert zoom(app) == 1.25
 	assert app.text_content("#tb-hw-zoom") == "125%"
-	assert app.text_content("#tb-hw-zoom-value") == "125%"
-	assert app.locator(".hw-zoom-menu").is_visible()  # stays open for another step
 	app.click("#tb-hw-zoom-out")
 	app.click("#tb-hw-zoom-out")
 	assert zoom(app) == 0.8
-	app.click("#tb-hw-zoom-reset")
+	assert app.text_content("#tb-hw-zoom") == "80%"
+	# the value resets to 100%
+	app.click("#tb-hw-zoom")
 	assert zoom(app) == 1
-	assert not app.locator(".hw-zoom-menu").is_visible()
+	assert app.text_content("#tb-hw-zoom") == "100%"
 
 
 # Infinite: pages without bounds, one at a time

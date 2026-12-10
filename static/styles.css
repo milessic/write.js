@@ -42,11 +42,11 @@ body.app > .topbar:has(.menu-opened) {
 }
 .workspace > .format-bar { grid-row: 1; grid-column: 1; }
 .workspace > .find-bar { grid-row: 2; grid-column: 1; }
-.workspace > .editor-grid { grid-row: 3; grid-column: 1; min-height: 0; }
+.workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 3; grid-column: 1; min-height: 0; }
 [data-toolbar-side="bottom"] .workspace { grid-template-rows: auto minmax(0, 1fr) auto; }
 [data-toolbar-side="bottom"] .workspace > .format-bar { grid-row: 3; }
 [data-toolbar-side="bottom"] .workspace > .find-bar { grid-row: 1; }
-[data-toolbar-side="bottom"] .workspace > .editor-grid { grid-row: 2; }
+[data-toolbar-side="bottom"] .workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 2; }
 @media (min-width: 1000px) {
 	[data-toolbar-side="left"] .workspace,
 	[data-toolbar-side="right"] .workspace {
@@ -56,8 +56,8 @@ body.app > .topbar:has(.menu-opened) {
 	[data-toolbar-side="right"] .workspace { grid-template-columns: minmax(0, 1fr) auto; }
 	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > .format-bar { grid-row: 1 / -1; }
 	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > .find-bar { grid-row: 1; }
-	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > .editor-grid { grid-row: 2; }
-	[data-toolbar-side="left"] .workspace > :is(.find-bar, .editor-grid) { grid-column: 2; }
+	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 2; }
+	[data-toolbar-side="left"] .workspace > :is(.find-bar, .editor-grid, .hw-float-bar) { grid-column: 2; }
 	[data-toolbar-side="right"] .workspace > .format-bar { grid-column: 2; }
 }
 
@@ -2914,8 +2914,33 @@ body.handwriting-focused #sub-bar .text-tool {
 	background: var(--paper, var(--surface));
 	box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 0 0 1px var(--line);
 }
-body:not(.handwriting-paged) #sub-bar .hw-page-tool {
+body:not(.handwriting-paged) .hw-float-bar .hw-page-tool {
 	display: none !important;
+}
+/* the view's tools (pages, zoom, Realign pen): floating over the editors' bottom left corner, in the editors'
+   cell of the workspace's grid, wherever the toolbar is docked */
+.hw-float-bar {
+	align-self: end;
+	justify-self: start;
+	z-index: 15;
+	display: flex;
+	align-items: center;
+	gap: .2rem;
+	margin: 0 0 .75rem .75rem;
+	padding: .25rem;
+	background: var(--surface);
+	border: 1px solid var(--line-strong);
+	border-radius: 10px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+}
+body:not(.handwriting-focused) .hw-float-bar {
+	display: none;
+}
+.hw-float-sep {
+	align-self: stretch;
+	width: 1px;
+	margin: .15rem .15rem;
+	background: var(--line-strong);
 }
 .hw-page-label {
 	align-self: center;
@@ -3067,9 +3092,42 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 .hw-surface.panning {
 	cursor: grabbing;
 }
-.hw-zoom {
-	min-width: 3.2rem;
+/* the zoom: one button, its − and + halves and the value between them */
+.hw-zoom.small-btn {
+	padding: 0;
+	gap: 0;
+	overflow: hidden;
+	cursor: default;
+}
+.hw-zoom > button {
+	font: inherit;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
+	height: 100%;
+	padding: 0 .45rem;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+.hw-zoom > button:hover:not([disabled]) {
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.hw-zoom > button[disabled] {
+	opacity: .4;
+	cursor: not-allowed;
+}
+.hw-zoom > button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+.hw-zoom-step {
+	min-width: 1.7rem;
+	font-size: 1.05rem !important;
+}
+.hw-zoom-value {
+	min-width: 3.2rem;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -3219,27 +3277,6 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 }
 .hw-new-paper .hw-margin-sides {
 	margin-top: .35rem;
-}
-/* the zoom's widget */
-.hw-zoom-menu.menu-opened {
-	flex-direction: column;
-	gap: .35rem;
-	padding: .5rem;
-	min-width: 10rem;
-}
-.hw-zoom-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: .5rem;
-}
-.hw-zoom-row .small-btn {
-	min-width: 2rem;
-	justify-content: center;
-	font-size: 1.1rem;
-}
-.hw-zoom-value {
-	font-variant-numeric: tabular-nums;
 }
 .hw-radial-width {
 	display: grid;
