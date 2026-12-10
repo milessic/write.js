@@ -14,7 +14,7 @@ pytest.importorskip("playwright")
 SURFACE = ".editor-pane.focused .hw-surface"
 
 
-def new_handwriting(page, name="sketch", size="pageless", orientation=None, pattern=None, margin=None):
+def new_handwriting(page, name="sketch", size="infinite", orientation=None, pattern=None, margin=None):
 	# the paper is asked for every time
 	page.click("#hamburger-button")
 	page.click("#new-handwriting-btn")
@@ -40,7 +40,7 @@ def stored_strokes(page, name="sketch"):
 	html = stored(page, name)
 	start = html.index('data-handwriting="') + len('data-handwriting="')
 	data = html[start:html.index('"', start)].replace("&quot;", '"').replace("&amp;", "&")
-	return json.loads(data)["strokes"]
+	return [stroke for page in json.loads(data)["pages"] for stroke in page["strokes"]]
 
 
 def mouse_stroke(page, points):
@@ -204,7 +204,7 @@ def open_pages(page):
 def test_the_paper_is_asked_for_and_remembered(app):
 	new_handwriting(app, size="A5", orientation="landscape", pattern="grid")
 	data = stored_data(app)
-	assert data["paper"] == {"size": "A5", "orientation": "landscape", "pattern": "grid", "color": "theme", "margin": "none", "marginColor": "#e57373"}
+	assert data["paper"] == {"size": "A5", "orientation": "landscape", "pattern": "grid", "color": "theme", "margin": "none", "marginSides": "all", "marginColor": "#e57373"}
 	assert len(data["pages"]) == 1 and "strokes" not in data
 	assert app.locator(".hw-page").count() == 1
 	# landscape A5: wider than high
@@ -215,7 +215,7 @@ def test_the_paper_is_asked_for_and_remembered(app):
 	app.click("#new-handwriting-btn")
 	assert app.locator('.hw-new-paper input[name="hw-size"][value="A5"]').is_checked()
 	assert app.locator('.hw-new-paper input[name="hw-pattern"][value="grid"]').is_checked()
-	app.check('.hw-new-paper input[name="hw-size"][value="pageless"]')
+	app.check('.hw-new-paper input[name="hw-size"][value="infinite"]')
 	assert app.locator("#hw-new-orientation input").first.is_disabled()
 	app.click("#hw-new-cancel")
 	assert app.locator(".modal-container").count() == 0
@@ -300,7 +300,7 @@ def test_background_and_paper_color_from_the_toolbar(app):
 		for ( let i = 3; i < d.length; i += 4 ) { if ( d[i] ) { return true } }
 		return false;
 	}""")
-	# the page size of a pageless document isn't offered
+	# the page size of an Infinite document isn't offered
 	assert not app.locator("#tb-hw-paper .hw-paper-sizes").is_visible()
 	app.click("#tb-hw-undo")
 	app.click("#tb-hw-undo")
@@ -458,7 +458,7 @@ def test_right_button_opens_the_circle_of_tools_and_colors(app):
 	radial = app.locator(".hw-radial")
 	assert radial.is_visible()
 	assert strokes(app) == []
-	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 5
+	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 7
 	assert app.locator('.hw-radial [data-hw-radial-tool="ballpen"]').get_attribute("aria-checked") == "true"
 	# around the click
 	rbox = radial.bounding_box()
@@ -502,6 +502,7 @@ def test_wheel_scrolls_or_zooms_as_set(app):
 	app.wait_for_function("focusedPane.hw.zoom > 1")
 	assert app.text_content("#tb-hw-zoom") == f"{round(zoom(app) * 100)}%"
 	app.click("#tb-hw-zoom")
+	app.click("#tb-hw-zoom-reset")
 	assert zoom(app) == 1
 	assert app.text_content("#tb-hw-zoom") == "100%"
 	# zoom: the wheel zooms
@@ -577,7 +578,7 @@ def margin_pixel(page, inside=False):
 	return page.evaluate("""(inside) => {
 		const hw = focusedPane.hw;
 		const page = hw.doc.pages[0];
-		const x = page.x + pageMargin(hw.doc.paper) * page.scale - hw.view.x + (inside ? 8 : 0);
+		const x = page.x + pageMargins(hw.doc.paper).l * page.scale - hw.view.x + (inside ? 8 : 0);
 		const y = page.y + 300 * page.scale - hw.view.y;
 		const dpr = window.devicePixelRatio || 1;
 		return [...hw.base.getContext('2d').getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data];
@@ -616,8 +617,257 @@ def test_margins_from_the_dialog_and_the_paper_menu(app):
 
 def test_margins_only_for_pages(app):
 	open_new_dialog(app)
-	app.check('.hw-new-paper input[name="hw-size"][value="pageless"]')
+	app.check('.hw-new-paper input[name="hw-size"][value="infinite"]')
 	assert app.locator("#hw-new-margins input").first.is_disabled()
 	app.check('.hw-new-paper input[name="hw-size"][value="A5"]')
 	assert not app.locator("#hw-new-margins input").first.is_disabled()
 	app.click("#hw-new-cancel")
+
+
+# the circle: the line's thickness
+def test_circle_sets_the_line_thickness(app):
+	new_handwriting(app)
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.click(box["x"] + 250, box["y"] + 250, button="right")
+	assert app.locator(".hw-radial [data-hw-radial-width]").count() == 3
+	app.click('.hw-radial [data-hw-radial-width="L"]')
+	assert app.locator(".hw-radial").is_visible()
+	assert app.evaluate("handwritingState.widths.ballpen") == "L"
+	assert app.get_attribute('.hw-radial [data-hw-radial-width="L"]', "aria-checked") == "true"
+	assert app.text_content("#tb-hw-width-label") == "L"
+	# the selection tools are there too
+	assert app.locator('.hw-radial [data-hw-radial-tool="select-rect"]').count() == 1
+	assert app.locator('.hw-radial [data-hw-radial-tool="select-lasso"]').count() == 1
+
+
+# selection
+def drag(page, start, end, steps=6):
+	box = page.locator(SURFACE).bounding_box()
+	page.mouse.move(box["x"] + start[0], box["y"] + start[1])
+	page.mouse.down()
+	page.mouse.move(box["x"] + end[0], box["y"] + end[1], steps=steps)
+	page.mouse.up()
+
+
+def selected_count(page):
+	return page.evaluate("focusedPane.hw.selection ? focusedPane.hw.selection.strokes.size : 0")
+
+
+def test_rectangle_selection_moves_strokes(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	mouse_stroke(app, [(50, 50), (100, 60)])
+	mouse_stroke(app, [(300, 300), (350, 310)])
+	before = strokes(app)
+	app.click('#sub-bar [data-hw-tool="select-rect"]')
+	drag(app, (30, 30), (130, 90))
+	assert selected_count(app) == 1
+	tool = app.locator('#sub-bar [data-hw-tool="select-rect"]')
+	assert "has-selection" in tool.get_attribute("class")
+	assert tool.get_attribute("aria-label") == "Clear selection"
+	# dragged inside its box: moved, in the page's px; the other stroke stays
+	drag(app, (70, 55), (170, 105))
+	after = strokes(app)
+	assert after[0]["p"][0][:2] == pytest.approx([before[0]["p"][0][0] + 100, before[0]["p"][0][1] + 50], abs=1)
+	assert after[1] == before[1]
+	assert stored_strokes(app)[0]["p"][0][:2] == after[0]["p"][0][:2]  # autosaved
+	assert selected_count(app) == 1  # still selected, where it went
+	# undo, redo
+	app.click("#tb-hw-undo")
+	assert strokes(app)[0]["p"] == before[0]["p"]
+	app.click("#tb-hw-redo")
+	assert strokes(app)[0]["p"] == after[0]["p"]
+	# the ×: lets go, the tool stays
+	drag(app, (140, 80), (230, 130))
+	assert selected_count(app) == 1
+	tool.click()
+	assert selected_count(app) == 0
+	assert app.evaluate("handwritingState.tool") == "select-rect"
+	assert "has-selection" not in tool.get_attribute("class")
+	# a color while selecting: the last pen's, the selection stays
+	drag(app, (140, 80), (230, 130))
+	app.click("#tb-hw-color .block-select-btn")
+	app.click('[data-hw-color="#d32f2f"]')
+	assert selected_count(app) == 1
+	assert app.evaluate("handwritingState.colors.ballpen") == "#d32f2f"
+	assert strokes(app)[0]["c"] == "ink"
+	# Delete removes them, undoable
+	app.keyboard.press("Delete")
+	assert len(strokes(app)) == 1
+	assert selected_count(app) == 0
+	app.keyboard.press("Control+z")
+	assert len(strokes(app)) == 2
+	# Esc lets go
+	drag(app, (140, 80), (230, 130))
+	app.keyboard.press("Escape")
+	assert selected_count(app) == 0
+	# a pen lets go of the selection
+	drag(app, (140, 80), (230, 130))
+	app.click('#sub-bar [data-hw-tool="ballpen"]')
+	assert selected_count(app) == 0
+
+
+def test_lasso_selects_what_it_goes_around(app):
+	new_handwriting(app)
+	mouse_stroke(app, [(50, 50), (80, 50)])
+	mouse_stroke(app, [(200, 50), (230, 50)])
+	app.click('#sub-bar [data-hw-tool="select-lasso"]')
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 30, box["y"] + 30)
+	app.mouse.down()
+	for x, y in [(110, 30), (110, 80), (30, 80), (30, 32)]:
+		app.mouse.move(box["x"] + x, box["y"] + y, steps=4)
+	app.mouse.up()
+	assert selected_count(app) == 1
+	assert app.evaluate("[...focusedPane.hw.selection.strokes][0] === focusedPane.hw.doc.pages[0].strokes[0]")
+
+
+# margins on chosen sides
+def line_pixel(page, side):
+	return page.evaluate("""(side) => {
+		const hw = focusedPane.hw;
+		const page = hw.doc.pages[0];
+		const margin = handwritingMargins[hw.doc.paper.margin][1] * handwritingPx;
+		const x = page.x + (side === 'left' ? margin : pageSize(hw.doc.paper).w - margin) * page.scale - hw.view.x;
+		const y = page.y + 300 * page.scale - hw.view.y;
+		const dpr = window.devicePixelRatio || 1;
+		return [...hw.base.getContext('2d').getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data];
+	}""", side)
+
+
+def red(pixel):
+	r, g, b, a = pixel
+	return a > 0 and r > g + 20 and r > b + 20
+
+
+def test_margins_on_the_left_or_right_only(app):
+	open_new_dialog(app)
+	app.check('.hw-new-paper input[name="hw-size"][value="A4"]')
+	app.check('.hw-new-paper input[name="hw-margin"][value="normal"]')
+	app.check('.hw-new-paper input[name="hw-margin-sides"][value="left"]')
+	app.fill("#hw-new-title", "sketch")
+	app.click("#hw-new-create")
+	app.wait_for_selector(SURFACE)
+	assert live_paper(app)["marginSides"] == "left"
+	assert red(line_pixel(app, "left"))
+	assert not red(line_pixel(app, "right"))
+	app.click("#tb-hw-paper .block-select-btn")
+	app.click('[data-hw-margin-sides="right"]')
+	assert live_paper(app)["marginSides"] == "right"
+	assert not red(line_pixel(app, "left"))
+	assert red(line_pixel(app, "right"))
+
+
+# the zoom's widget
+def test_zoom_widget(app):
+	new_handwriting(app)
+	app.click("#tb-hw-zoom")
+	assert app.locator(".hw-zoom-menu").is_visible()
+	app.click("#tb-hw-zoom-in")
+	assert zoom(app) == 1.25
+	assert app.text_content("#tb-hw-zoom") == "125%"
+	assert app.text_content("#tb-hw-zoom-value") == "125%"
+	assert app.locator(".hw-zoom-menu").is_visible()  # stays open for another step
+	app.click("#tb-hw-zoom-out")
+	app.click("#tb-hw-zoom-out")
+	assert zoom(app) == 0.8
+	app.click("#tb-hw-zoom-reset")
+	assert zoom(app) == 1
+	assert not app.locator(".hw-zoom-menu").is_visible()
+
+
+# Infinite: pages without bounds, one at a time
+def test_infinite_pages(app):
+	new_handwriting(app)  # infinite
+	assert live_paper(app)["size"] == "infinite"
+	assert app.locator("#tb-hw-add-page").is_visible()
+	mouse_stroke(app, [(50, 50), (100, 60)])
+	app.click("#tb-hw-add-page")
+	assert app.text_content("#tb-hw-page-label") == "2 / 2"
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.shown)") == [False, True]
+	mouse_stroke(app, [(60, 60), (120, 80)])
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.strokes.length)") == [1, 1]
+	app.click("#tb-hw-prev")
+	assert app.text_content("#tb-hw-page-label") == "1 / 2"
+	# the side bar lists them
+	open_pages(app)
+	assert app.locator("#file-tree .hw-page-row, #toc-panel .hw-page-row").count() >= 2
+	app.click("#save-btn")
+	assert [len(p["strokes"]) for p in stored_data(app)["pages"]] == [1, 1]
+
+
+def test_pageless_documents_open_as_infinite(app):
+	data = json.dumps({"v": 2, "paper": {"size": "pageless", "pattern": "grid", "color": "theme"}, "strokes": [{"t": "ballpen", "c": "ink", "w": 1, "p": [[10, 10, 0.5], [40, 20, 0.5]]}]})
+	app.evaluate("""(data) => {
+		const div = document.createElement('div');
+		div.className = 'hw-data'; div.hidden = true; div.dataset.handwriting = data;
+		localStorage.setItem('__doc__old', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
+		openDocumentInTab('old');
+	}""", data)
+	app.wait_for_selector(SURFACE)
+	assert live_paper(app)["size"] == "infinite"
+	assert live_paper(app)["pattern"] == "grid"
+	assert app.evaluate("focusedPane.hw.doc.pages.length") == 1
+	assert len(strokes(app)) == 1
+
+
+# the new window: its contents are the pages
+def test_new_window_lists_the_pages(app):
+	new_handwriting(app, size="A5")
+	app.click("#tb-hw-add-page")
+	app.click("#save-btn")
+	doc_id = app.evaluate("documentIdOf('sketch')")
+	window = app.context.new_page()
+	window.goto(app.url.split("?")[0] + f"?window={doc_id}")
+	window.wait_for_selector(".editor-pane.focused .hw-surface")
+	window.click("#doc-window-menu-btn")
+	assert window.text_content('#doc-window-menu-list [data-action="toc"]') == "Show Pages"
+	assert window.locator('#doc-window-menu-list [data-action="find"]').is_disabled()
+	window.click('#doc-window-menu-list [data-action="toc"]')
+	assert window.text_content("#doc-window-toc .file-tree-title") == "Pages"
+	assert window.locator("#doc-window-toc .hw-page-row").count() == 2
+	window.close()
+
+
+# Safari: the surface never scrolls away from the pointer
+def test_ink_stays_under_the_pointer_if_the_surface_scrolls(app):
+	new_handwriting(app)
+	assert app.evaluate("getComputedStyle(focusedPane.hw.surface).overflowX") in ("clip", "hidden")
+	# as Safari can: the surface scrolled by an offset of its own
+	app.evaluate("""() => {
+		const surface = focusedPane.hw.surface;
+		surface.style.overflow = 'hidden';
+		const tall = document.createElement('div');
+		tall.style.cssText = 'position:absolute;left:0;top:0;width:10px;height:5000px';
+		surface.append(tall);
+		surface.scrollTop = 40;
+	}""")
+	mouse_stroke(app, [(120, 200), (180, 200)])
+	assert app.evaluate("focusedPane.hw.surface.scrollTop") == 0
+	p = strokes(app)[0]["p"]
+	assert p[0][:2] == pytest.approx([120, 200], abs=1)
+
+
+def test_ink_stays_under_the_pointer_after_scrolling_and_space_panning(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 200, box["y"] + 200)
+	for _ in range(3):
+		app.mouse.wheel(0, 150)
+	app.wait_for_function("focusedPane.hw.scroll.scrollTop > 0")
+	app.locator(SURFACE).focus()
+	app.keyboard.down(" ")
+	drag(app, (200, 300), (200, 200))
+	app.keyboard.up(" ")
+	app.mouse.move(box["x"] + 300, box["y"] + 300)
+	app.mouse.down()
+	app.mouse.move(box["x"] + 340, box["y"] + 300, steps=3)
+	app.mouse.up()
+	at = app.evaluate(f"""(() => {{
+		const hw = focusedPane.hw; const r = hw.surface.getBoundingClientRect();
+		const page = hw.doc.pages.find(p => p.strokes.length); const q = page.strokes[0].p[0];
+		return [page.x + q[0] * page.scale + r.left, page.y + q[1] * page.scale + r.top];
+	}})()""")
+	assert at == pytest.approx([box["x"] + 300, box["y"] + 300], abs=1.5)

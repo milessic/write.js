@@ -2,13 +2,16 @@
 // A handwriting document has {type: "handwriting"} in its metadata (doclinks.js) and its content is one hidden div
 // whose data-handwriting holds the drawing as JSON, so saving, autosave, sync, duplicating and password protection
 // work on it as on any document (they read the editor's innerHTML):
-//   {v: 2, paper: {size, orientation, pattern, color}, strokes: [stroke]}            pageless
-//   {v: 2, paper: {...}, pages: [{id, strokes: [stroke]}]}                            A6, A5, A4, Letter
+//   {v: 3, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, strokes: [stroke]}]}
+//   (v2 "pageless" documents, {paper, strokes}, open as Infinite with one page)
 //   stroke: {t: tool, c: "ink" | "#rrggbb", w: width multiplier, p: [[x, y, pressure], ...]}, x and y in the page's px
 // The paper is asked for when the document is created, its pattern and color can be changed later (the toolbar).
-// Pageless: the canvas is as big as what has been drawn, plus room to go on, and never smaller than the editor.
-// Pages: stacked under each other, or one at a time (Settings > Handwriting), scaled down to fit the editor's width;
-// the side bar's table of contents lists them as "Pages", where they are added, cloned, deleted and dragged around.
+// Every document has pages; the side bar's table of contents lists them as "Pages", where they are added, cloned,
+// deleted and dragged around.
+// Infinite: each page is a canvas without bounds, as big as what has been drawn plus room to go on (never smaller
+// than the editor), shown one at a time.
+// A6, A5, A4, Letter (sheets): stacked under each other, or one at a time (Settings > Handwriting), scaled down to
+// fit the editor's width.
 // Only the visible part of the surface is a <canvas>, redrawn on scroll, so a big drawing doesn't hit the browsers'
 // canvas limits.
 
@@ -27,16 +30,20 @@ const handwritingTools = {
 	highlighter: { label: "Highlighter", width: 18,  pressure: [1, 1],       alpha: 0.35, round: false },
 };
 const handwritingWidths = { S: 0.6, M: 1, L: 1.8 };
+// selecting strokes, to move them (or delete them)
+const handwritingSelectTools = { "select-rect": "Rectangle selection", "select-lasso": "Lasso selection" };
 const handwritingEraserRadius = 10;
 const handwritingColors = ["ink", "#000000", "#1e5bd8", "#d32f2f", "#2e7d32", "#ef6c00", "#7b1fa2"];
 const handwritingHighlights = ["#ffeb3b", "#69f0ae", "#ff80ab", "#80d8ff", "#ffab40"];
 // paper: sizes in mm (portrait), patterns, colors ("theme": the theme's own surface)
 const handwritingPaperSizes = { A6: [105, 148], A5: [148, 210], A4: [210, 297], Letter: [215.9, 279.4] };
-const handwritingSizeNames = ["A6", "A5", "A4", "Letter", "pageless"];
+const handwritingSizeNames = ["A6", "A5", "A4", "Letter", "infinite"];
 const handwritingPatterns = { lines: "Lines", grid: "Kratka", dots: "Dots", blank: "Blank" };
 const handwritingPaperColors = ["theme", "#ffffff", "#fdf6e3", "#fff8c5", "#e8f1fb", "#eaf6e6", "#ececec", "#2b2d31", "#1f3a2e"];
 // a page's margins (mm, every side): the pattern stays inside them, their lines in the margin color ("none": no lines)
 const handwritingMargins = { none: ["None", 0], narrow: ["Narrow", 12.7], normal: ["Normal", 20], wide: ["Wide", 30] };
+// which sides of the page have them
+const handwritingMarginSides = { all: "All sides", left: "Left", right: "Right", sides: "Left & right" };
 const handwritingMarginColors = ["none", "#e57373", "#64b5f6", "#9e9e9e", "#81c784"];
 const handwritingPx = 96 / 25.4; // CSS px in a mm
 const handwritingPageGap = 24;
@@ -60,18 +67,20 @@ function handwritingFocused(){
 }
 
 function defaultPaper(){
-	return { size: "pageless", orientation: "portrait", pattern: "blank", color: "theme", margin: "none", marginColor: "#e57373" };
+	return { size: "infinite", orientation: "portrait", pattern: "blank", color: "theme", margin: "none", marginSides: "all", marginColor: "#e57373" };
 }
 
 function normalizePaper(paper){
 	const base = defaultPaper();
 	if ( !paper || typeof paper !== "object" ) { return base }
 	return {
-		size: handwritingSizeNames.includes(paper.size) ? paper.size : base.size,
+		// "pageless" is what Infinite was called
+		size: handwritingSizeNames.includes(paper.size) ? paper.size : paper.size === "pageless" ? "infinite" : base.size,
 		orientation: paper.orientation === "landscape" ? "landscape" : "portrait",
 		pattern: paper.pattern in handwritingPatterns ? paper.pattern : base.pattern,
 		color: validPaperColor(paper.color) ? paper.color : base.color,
 		margin: paper.margin in handwritingMargins ? paper.margin : base.margin,
+		marginSides: paper.marginSides in handwritingMarginSides ? paper.marginSides : base.marginSides,
 		marginColor: validMarginColor(paper.marginColor) ? paper.marginColor : base.marginColor,
 	};
 }
@@ -80,17 +89,26 @@ function validMarginColor(color){
 	return color === "none" || /^#[0-9a-f]{6}$/i.test(color ?? "");
 }
 
-function pageMargin(paper){
-	// the margin in the page's px, 0 without pages
-	return isPaged(paper) ? handwritingMargins[paper.margin][1] * handwritingPx : 0;
+function pageMargins(paper){
+	// the margins in the page's px, {l, r, t, b}, on the sides chosen; null without any (or on an Infinite page)
+	const margin = isSheet(paper) ? handwritingMargins[paper.margin][1] * handwritingPx : 0;
+	if ( !margin ) { return null }
+	const sides = paper.marginSides;
+	return {
+		l: sides === "right" ? 0 : margin,
+		r: sides === "left" ? 0 : margin,
+		t: sides === "all" ? margin : 0,
+		b: sides === "all" ? margin : 0,
+	};
 }
 
 function validPaperColor(color){
 	return color === "theme" || /^#[0-9a-f]{6}$/i.test(color ?? "");
 }
 
-function isPaged(paper){
-	return paper.size !== "pageless";
+function isSheet(paper){
+	// a page of a size (A4...); Infinite ones have no bounds
+	return paper.size !== "infinite";
 }
 
 function pageSize(paper){
@@ -110,26 +128,19 @@ function cleanStrokes(strokes){
 }
 
 function readHandwriting(editor){
-	// {paper, pages: [{id, strokes}]}; pageless has one page, without bounds
+	// {paper, pages: [{id, strokes}]}
 	let parsed = {};
 	try { parsed = JSON.parse(editor.querySelector("[data-handwriting]")?.dataset.handwriting || "{}") || {} } catch ( err ) {}
 	const paper = normalizePaper(parsed.paper);
-	if ( !isPaged(paper) ) { return { paper, pages: [{ id: "pageless", strokes: cleanStrokes(parsed.strokes) }] } }
 	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), strokes: cleanStrokes(p?.strokes) }));
-	// strokes drawn before it had pages go on the first page
+	// strokes drawn before it had pages (pageless) go on the first page
 	if ( !pages.length ) { pages.push({ id: newPageId(), strokes: cleanStrokes(parsed.strokes) }) }
 	return { paper, pages };
 }
 
 function handwritingJson(doc){
 	const strokes = (list) => list.map(({ t, c, w, p }) => ({ t, c, w, p }));
-	const data = { v: 2, paper: doc.paper };
-	if ( isPaged(doc.paper) ) {
-		data.pages = doc.pages.map(page => ({ id: page.id, strokes: strokes(page.strokes) }));
-	} else {
-		data.strokes = strokes(doc.pages[0].strokes);
-	}
-	return JSON.stringify(data);
+	return JSON.stringify({ v: 3, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, strokes: strokes(page.strokes) })) });
 }
 
 function handwritingHtml(doc){
@@ -138,7 +149,7 @@ function handwritingHtml(doc){
 
 function emptyHandwritingHtml(paper=defaultPaper()){
 	paper = normalizePaper(paper);
-	return handwritingHtml({ paper, pages: [{ id: isPaged(paper) ? newPageId() : "pageless", strokes: [] }] });
+	return handwritingHtml({ paper, pages: [{ id: newPageId(), strokes: [] }] });
 }
 
 function writeHandwriting(editor, doc){
@@ -219,13 +230,14 @@ function openNewPaperDialog(create){
 			</label>
 			<p class="hw-new-error small" id="hw-new-error" role="alert" hidden></p>
 			<fieldset class="hw-field"><legend>Paper size</legend>
-				<div class="row">${radios("hw-size", handwritingSizeNames.map(s => [s, s === "pageless" ? "Pageless" : s]), paper.size)}</div>
+				<div class="row">${radios("hw-size", handwritingSizeNames.map(s => [s, s === "infinite" ? "Infinite" : s]), paper.size)}</div>
 			</fieldset>
 			<fieldset class="hw-field hw-paged-field" id="hw-new-orientation"><legend>Orientation</legend>
 				<div class="row">${radios("hw-orientation", [["portrait", "Portrait"], ["landscape", "Landscape"]], paper.orientation)}</div>
 			</fieldset>
 			<fieldset class="hw-field hw-paged-field" id="hw-new-margins"><legend>Margins</legend>
 				<div class="row">${radios("hw-margin", Object.entries(handwritingMargins).map(([key, [label]]) => [key, label]), paper.margin)}</div>
+				<div class="row hw-margin-sides" aria-label="Margin sides">${radios("hw-margin-sides", Object.entries(handwritingMarginSides), paper.marginSides)}</div>
 				<div class="hw-paper-swatches hw-margin-swatches" role="radiogroup" aria-label="Margin color">${marginSwatchesHtml(paper.marginColor, "hw-new-margin")}</div>
 			</fieldset>
 			<fieldset class="hw-field"><legend>Background</legend>
@@ -257,8 +269,8 @@ function openNewPaperDialog(create){
 	setupPaperSwatches(form.querySelector('[aria-label="Paper color"]'), pick);
 	setupMarginSwatches(form, pickMargin);
 	const syncPaged = () => {
-		const pageless = form.elements["hw-size"].value === "pageless";
-		form.querySelectorAll(".hw-paged-field").forEach(field => { field.disabled = pageless });
+		const infinite = form.elements["hw-size"].value === "infinite";
+		form.querySelectorAll(".hw-paged-field").forEach(field => { field.disabled = infinite });
 	};
 	form.querySelectorAll('input[name="hw-size"]').forEach(input => input.addEventListener("change", syncPaged));
 	syncPaged();
@@ -280,6 +292,7 @@ function openNewPaperDialog(create){
 			orientation: form.elements["hw-orientation"].value,
 			pattern: form.elements["hw-pattern"].value,
 			margin: form.elements["hw-margin"].value,
+			marginSides: form.elements["hw-margin-sides"].value,
 			color,
 			marginColor,
 		});
@@ -319,14 +332,16 @@ function setupPaperSwatches(root, pick){
 const handwritingState = loadHandwritingState();
 
 function loadHandwritingState(){
-	const state = { tool: "ballpen", colors: {}, widths: {} };
+	// lastPen: the pen a color or a width goes to while the eraser or a selection tool is in use
+	const state = { tool: "ballpen", lastPen: "ballpen", colors: {}, widths: {} };
 	for ( const tool of Object.keys(handwritingTools) ) {
 		state.colors[tool] = tool === "highlighter" ? handwritingHighlights[0] : "ink";
 		state.widths[tool] = "M";
 	}
 	try {
 		const saved = JSON.parse(localStorage.getItem(handwritingToolsKey) || "{}");
-		if ( saved.tool in handwritingTools || saved.tool === "eraser" ) { state.tool = saved.tool }
+		if ( saved.tool in handwritingTools || saved.tool === "eraser" || saved.tool in handwritingSelectTools ) { state.tool = saved.tool }
+		if ( saved.lastPen in handwritingTools ) { state.lastPen = saved.lastPen }
 		for ( const tool of Object.keys(handwritingTools) ) {
 			if ( validHandwritingColor(saved.colors?.[tool]) ) { state.colors[tool] = saved.colors[tool] }
 			if ( saved.widths?.[tool] in handwritingWidths ) { state.widths[tool] = saved.widths[tool] }
@@ -345,24 +360,46 @@ function validHandwritingColor(color){
 	return color === "ink" || /^#[0-9a-f]{6}$/i.test(color ?? "");
 }
 
+function isSelectTool(tool){
+	return tool in handwritingSelectTools;
+}
+
+function penOfTool(tool=handwritingState.tool){
+	// the pen a color or a width is for: the tool itself, or the last pen (eraser, selection tools)
+	return tool in handwritingTools ? tool : handwritingState.lastPen;
+}
+
 function setHandwritingTool(tool){
 	handwritingState.tool = tool;
+	if ( tool in handwritingTools ) { handwritingState.lastPen = tool }
+	// a selection goes with the selection tools
+	if ( !isSelectTool(tool) ) { panes.forEach(pane => { if ( pane.hw?.selection ) { clearSelection(pane) } }) }
 	saveHandwritingState();
 	renderHandwritingToolbar();
 }
 
+function pickHandwritingTool(tool, pane=focusedPane){
+	// a selection tool in use with a selection: its × clears the selection (the tool stays)
+	if ( isSelectTool(tool) && handwritingState.tool === tool && pane?.hw?.selection ) {
+		clearSelection(pane);
+		return;
+	}
+	setHandwritingTool(tool);
+}
+
 function setHandwritingColor(color){
+	// with the eraser the pen comes back; with a selection tool the last pen's color changes, the selection stays
 	if ( !validHandwritingColor(color) ) { return }
-	if ( handwritingState.tool === "eraser" ) { handwritingState.tool = "ballpen" }
-	handwritingState.colors[handwritingState.tool] = color;
+	if ( handwritingState.tool === "eraser" ) { handwritingState.tool = handwritingState.lastPen }
+	handwritingState.colors[penOfTool()] = color;
 	saveHandwritingState();
 	renderHandwritingToolbar();
 }
 
 function setHandwritingWidth(width){
 	if ( !(width in handwritingWidths) ) { return }
-	if ( handwritingState.tool === "eraser" ) { handwritingState.tool = "ballpen" }
-	handwritingState.widths[handwritingState.tool] = width;
+	if ( handwritingState.tool === "eraser" ) { handwritingState.tool = handwritingState.lastPen }
+	handwritingState.widths[penOfTool()] = width;
 	saveHandwritingState();
 	renderHandwritingToolbar();
 }
@@ -429,6 +466,22 @@ function renderHandwriting(pane){
 	surface.addEventListener("pointercancel", (e) => handwritingPointerUp(pane, e, true));
 	surface.addEventListener("keydown", (e) => handwritingKeydown(pane, e));
 	surface.addEventListener("wheel", (e) => handwritingWheel(pane, e), { passive: false });
+	// the surface clips, it never scrolls itself: an offset of its own (Safari scrolls an overflow: hidden element
+	// that has focus) would move the drawing away from the pointer until the page was reloaded
+	surface.addEventListener("scroll", () => unscrollSurface(hw), { passive: true });
+	// Safari's touchpad pinch: gesture events (not Ctrl + the wheel), which would zoom the whole page
+	surface.addEventListener("gesturestart", (e) => {
+		e.preventDefault();
+		hw.gestureZoom = hw.zoom;
+	});
+	surface.addEventListener("gesturechange", (e) => {
+		e.preventDefault();
+		if ( hw.gestureZoom && e.scale ) { zoomHandwriting(pane, hw.gestureZoom * e.scale, e.clientX, e.clientY) }
+	});
+	surface.addEventListener("gestureend", (e) => {
+		e.preventDefault();
+		hw.gestureZoom = null;
+	});
 	// the middle button pans (and doesn't start the browser's autoscroll)
 	surface.addEventListener("mousedown", (e) => { if ( e.button === 1 ) { e.preventDefault() } });
 	// the right button: the circle of tools and colors; a long touch: nothing (the finger draws)
@@ -444,15 +497,17 @@ function renderHandwriting(pane){
 }
 
 function layoutHandwriting(pane){
-	// where each page is on the surface (x, y, its scale); pageless: the surface fills the editor (CSS), and grows to
-	// what was drawn plus half an editor to go on drawing
+	// where each page is on the surface (x, y, its scale); Infinite: the page in view fills the editor (CSS), and
+	// grows to what was drawn plus half an editor to go on drawing, the others aren't shown
 	const hw = pane.hw;
 	if ( !hw ) { return }
 	const { paper, pages } = hw.doc;
-	hw.surface.classList.toggle("paged", isPaged(paper));
+	hw.surface.classList.toggle("paged", isSheet(paper));
 	paper.color === "theme" ? hw.surface.style.removeProperty("--paper") : hw.surface.style.setProperty("--paper", paper.color);
-	if ( !isPaged(paper) ) {
-		const page = pages[0];
+	hw.pageIndex = Math.max(0, Math.min(hw.pageIndex, pages.length - 1));
+	if ( !isSheet(paper) ) {
+		pages.forEach((other, i) => { if ( i !== hw.pageIndex ) { Object.assign(other, { x: 0, y: -1e6, scale: hw.zoom, shown: false }) } });
+		const page = pages[hw.pageIndex];
 		Object.assign(page, { x: 0, y: 0, scale: hw.zoom, shown: true });
 		let right = 0;
 		let bottom = 0;
@@ -474,7 +529,6 @@ function layoutHandwriting(pane){
 	const h = size.h * scale;
 	const width = Math.max(hw.scroll.clientWidth, w + 2 * gap);
 	const single = handwritingPageView() === "single";
-	hw.pageIndex = Math.max(0, Math.min(hw.pageIndex, pages.length - 1));
 	let y = gap;
 	pages.forEach((page, i) => {
 		const shown = !single || i === hw.pageIndex;
@@ -495,9 +549,25 @@ function layoutHandwriting(pane){
 	placeHandwritingCanvas(pane);
 }
 
+function unscrollSurface(hw){
+	if ( hw.surface.scrollTop || hw.surface.scrollLeft ) {
+		hw.surface.scrollTop = 0;
+		hw.surface.scrollLeft = 0;
+	}
+}
+
+function handwritingViewStale(hw){
+	// the canvases don't cover what is in view (a scroll whose event hasn't come yet)
+	const scrollRect = hw.scroll.getBoundingClientRect();
+	const rect = hw.surface.getBoundingClientRect();
+	return Math.abs(Math.max(0, Math.floor(scrollRect.top - rect.top)) - hw.view.y) > 1
+		|| Math.abs(Math.max(0, Math.floor(scrollRect.left - rect.left)) - hw.view.x) > 1;
+}
+
 function placeHandwritingCanvas(pane){
 	// the canvases cover the part of the surface in view, and are drawn at the screen's resolution
 	const hw = pane.hw;
+	unscrollSurface(hw);
 	const scrollRect = hw.scroll.getBoundingClientRect();
 	const rect = hw.surface.getBoundingClientRect();
 	const x0 = Math.max(0, Math.floor(scrollRect.left - rect.left));
@@ -529,8 +599,8 @@ function viewContext(canvas, view){
 }
 
 function pageRect(hw, page){
-	// the page on the surface; pageless: the whole surface
-	if ( !isPaged(hw.doc.paper) ) { return { x: 0, y: 0, w: Infinity, h: Infinity } }
+	// the page on the surface; Infinite: the whole surface
+	if ( !isSheet(hw.doc.paper) ) { return { x: 0, y: 0, w: Infinity, h: Infinity } }
 	const size = pageSize(hw.doc.paper);
 	return { x: page.x, y: page.y, w: size.w * page.scale, h: size.h * page.scale };
 }
@@ -550,7 +620,7 @@ function enterPage(ctx, hw, page){
 	ctx.save();
 	ctx.translate(page.x, page.y);
 	ctx.scale(page.scale, page.scale);
-	if ( isPaged(hw.doc.paper) ) {
+	if ( isSheet(hw.doc.paper) ) {
 		const size = pageSize(hw.doc.paper);
 		ctx.beginPath();
 		ctx.rect(0, 0, size.w, size.h);
@@ -569,7 +639,8 @@ function drawHandwriting(pane){
 		enterPage(ctx, hw, page);
 		drawPattern(ctx, hw.doc.paper, region, colors, page.scale);
 		drawMargins(ctx, hw.doc.paper, colors, page.scale);
-		drawStrokes(ctx, page.strokes.filter(s => boxesMeet(s.box, region)), colors.ink);
+		const moving = hw.moving && hw.selection?.page === page ? hw.selection.strokes : null;
+		drawStrokes(ctx, page.strokes.filter(s => boxesMeet(s.box, region) && !moving?.has(s)), colors.ink);
 		ctx.restore();
 	}
 }
@@ -583,6 +654,7 @@ function drawStrokes(ctx, strokes, ink){
 function drawLiveStroke(pane){
 	const hw = pane.hw;
 	const ctx = viewContext(hw.live, hw.view);
+	if ( hw.selecting || hw.selection ) { drawSelection(ctx, hw) }
 	if ( !hw.current || !hw.currentPage ) { return }
 	enterPage(ctx, hw, hw.currentPage);
 	drawStroke(ctx, hw.current, paperColors(hw).ink);
@@ -624,13 +696,13 @@ function drawPattern(ctx, paper, region, colors, scale=1){
 	let y0 = region.y;
 	let x1 = region.x + region.w;
 	let y1 = region.y + region.h;
-	const margin = pageMargin(paper);
-	if ( margin ) {
+	const margins = pageMargins(paper);
+	if ( margins ) {
 		const size = pageSize(paper);
-		x0 = Math.max(x0, margin);
-		y0 = Math.max(y0, margin);
-		x1 = Math.min(x1, size.w - margin);
-		y1 = Math.min(y1, size.h - margin);
+		x0 = Math.max(x0, margins.l);
+		y0 = Math.max(y0, margins.t);
+		x1 = Math.min(x1, size.w - margins.r);
+		y1 = Math.min(y1, size.h - margins.b);
 		if ( x1 <= x0 || y1 <= y0 ) { return }
 	}
 	const first = (from) => Math.ceil(from / step) * step;
@@ -639,7 +711,7 @@ function drawPattern(ctx, paper, region, colors, scale=1){
 		ctx.strokeStyle = colors.dark ? "rgba(140, 180, 255, .28)" : "rgba(70, 120, 200, .35)";
 		ctx.lineWidth = hair;
 		ctx.beginPath();
-		const top = isPaged(paper) ? step * 2 : step;
+		const top = isSheet(paper) ? step * 2 : step;
 		for ( let y = Math.max(first(y0), top); y <= y1; y += step ) {
 			ctx.moveTo(x0, y);
 			ctx.lineTo(x1, y);
@@ -669,20 +741,20 @@ function drawPattern(ctx, paper, region, colors, scale=1){
 }
 
 function drawMargins(ctx, paper, colors, scale=1){
-	// a page's margin lines, across the whole page like a notebook's
-	const margin = pageMargin(paper);
-	if ( !margin || paper.marginColor === "none" ) { return }
+	// a page's margin lines, on its chosen sides, across the whole page like a notebook's
+	const margins = pageMargins(paper);
+	if ( !margins || paper.marginColor === "none" ) { return }
 	const size = pageSize(paper);
 	ctx.save();
 	ctx.strokeStyle = paper.marginColor;
 	ctx.globalAlpha = colors.dark ? 0.75 : 0.65;
 	ctx.lineWidth = 1 / Math.max(scale, 0.01);
 	ctx.beginPath();
-	for ( const x of [margin, size.w - margin] ) {
+	for ( const x of [margins.l, margins.r && size.w - margins.r].filter(Boolean) ) {
 		ctx.moveTo(x, 0);
 		ctx.lineTo(x, size.h);
 	}
-	for ( const y of [margin, size.h - margin] ) {
+	for ( const y of [margins.t, margins.b && size.h - margins.b].filter(Boolean) ) {
 		ctx.moveTo(0, y);
 		ctx.lineTo(size.w, y);
 	}
@@ -768,8 +840,10 @@ function smoothThrough(ctx, line){
 
 // input
 function surfacePoint(pane, e){
-	const rect = pane.hw.surface.getBoundingClientRect();
-	return [e.clientX - rect.left, e.clientY - rect.top];
+	// (with the surface's own scroll, were it ever scrolled: what is under the pointer)
+	const surface = pane.hw.surface;
+	const rect = surface.getBoundingClientRect();
+	return [e.clientX - rect.left + surface.scrollLeft, e.clientY - rect.top + surface.scrollTop];
 }
 
 function pageAt(hw, [x, y]){
@@ -856,6 +930,7 @@ function handwritingPointerDown(pane, e){
 	if ( e.pointerType === "mouse" && e.button !== 0 && e.button !== 5 && !panButton ) { return }
 	if ( pane !== focusedPane ) { focusPane(pane) }
 	hw.surface.focus({ preventScroll: true });
+	if ( hw.surface.scrollTop || hw.surface.scrollLeft || handwritingViewStale(hw) ) { placeHandwritingCanvas(pane) }
 	if ( panButton ) {
 		if ( hw.current || hw.erasing || hw.dragPan ) { return }
 		e.preventDefault();
@@ -876,7 +951,7 @@ function handwritingPointerDown(pane, e){
 			return;
 		}
 	}
-	if ( hw.current || hw.erasing ) { return }
+	if ( hw.current || hw.erasing || hw.selecting || hw.moving ) { return }
 	const at = surfacePoint(pane, e);
 	const page = pageAt(hw, at);
 	// between the pages: nothing to draw on
@@ -884,7 +959,7 @@ function handwritingPointerDown(pane, e){
 	e.preventDefault();
 	capturePointer(hw.surface, e.pointerId);
 	hw.pointerId = e.pointerId;
-	if ( isPaged(hw.doc.paper) ) { setCurrentPage(hw, hw.doc.pages.indexOf(page)) }
+	setCurrentPage(hw, hw.doc.pages.indexOf(page));
 	// the pen's eraser end, or its eraser button
 	if ( handwritingState.tool === "eraser" || (e.buttons & 32) || e.button === 5 ) {
 		hw.erasing = { removed: [], last: at };
@@ -892,6 +967,10 @@ function handwritingPointerDown(pane, e){
 		return;
 	}
 	const tool = handwritingState.tool;
+	if ( isSelectTool(tool) ) {
+		startSelecting(pane, page, at);
+		return;
+	}
 	hw.currentPage = page;
 	hw.current = { t: tool, c: handwritingState.colors[tool], w: handwritingWidths[handwritingState.widths[tool]], p: [pagePoint(page, at, eventPressure(e))] };
 	scheduleLiveStroke(pane);
@@ -918,7 +997,18 @@ function handwritingPointerMove(pane, e){
 		}
 		return;
 	}
-	if ( e.pointerId !== hw.pointerId ) { return }
+	if ( e.pointerId !== hw.pointerId ) {
+		// over the selection, without a button: it can be dragged
+		if ( hw.selection && hw.pointerId == null ) {
+			const page = hw.selection.page;
+			hw.surface.classList.toggle("over-selection", page.shown && pointInBox(pagePoint(page, surfacePoint(pane, e), 0), hw.selection.box));
+		}
+		return;
+	}
+	if ( hw.selecting || hw.moving ) {
+		moveSelecting(pane, surfacePoint(pane, e));
+		return;
+	}
 	const events = e.getCoalescedEvents?.() || [];
 	for ( const event of events.length ? events : [e] ) {
 		const at = surfacePoint(pane, event);
@@ -952,6 +1042,10 @@ function handwritingPointerUp(pane, e, cancelled=false){
 	}
 	if ( e.pointerId !== hw.pointerId ) { return }
 	hw.pointerId = null;
+	if ( hw.selecting || hw.moving ) {
+		finishSelecting(pane, cancelled);
+		return;
+	}
 	if ( hw.erasing ) {
 		const removed = hw.erasing.removed;
 		hw.erasing = null;
@@ -979,6 +1073,7 @@ function touchesSpread(hw){
 
 function cancelHandwritingStroke(pane){
 	const hw = pane.hw;
+	if ( hw.selecting || hw.moving ) { finishSelecting(pane, true) }
 	hw.current = null;
 	hw.currentPage = null;
 	hw.pointerId = null;
@@ -988,6 +1083,190 @@ function cancelHandwritingStroke(pane){
 		hw.erasing = null;
 	}
 	drawLiveStroke(pane);
+}
+
+// selection: a rectangle or a lasso drawn on a page selects its strokes (most of their points inside), dragging
+// inside the selection's box moves them on the page; Delete removes them, Esc or the tool's × lets them go
+function startSelecting(pane, page, at){
+	const hw = pane.hw;
+	const local = pagePoint(page, at, 0);
+	const selection = hw.selection;
+	if ( selection && selection.page === page && pointInBox(local, selection.box) ) {
+		hw.moving = { from: local, dx: 0, dy: 0 };
+		drawHandwriting(pane); // without the selected strokes, the live canvas draws them where they go
+	} else {
+		if ( selection ) { clearSelection(pane) }
+		hw.selecting = { kind: handwritingState.tool, page, points: [local] };
+	}
+	scheduleLiveStroke(pane);
+}
+
+function moveSelecting(pane, at){
+	const hw = pane.hw;
+	if ( hw.moving ) {
+		const local = pagePoint(hw.selection.page, at, 0);
+		hw.moving.dx = round1(local[0] - hw.moving.from[0]);
+		hw.moving.dy = round1(local[1] - hw.moving.from[1]);
+	} else {
+		const local = pagePoint(hw.selecting.page, at, 0);
+		const points = hw.selecting.points;
+		if ( hw.selecting.kind === "select-rect" ) {
+			points[1] = local;
+		} else if ( Math.hypot(local[0] - points.at(-1)[0], local[1] - points.at(-1)[1]) >= 2 ) {
+			points.push(local);
+		}
+	}
+	scheduleLiveStroke(pane);
+}
+
+function finishSelecting(pane, cancelled=false){
+	const hw = pane.hw;
+	if ( hw.moving ) {
+		const { dx, dy } = hw.moving;
+		hw.moving = null;
+		if ( !cancelled && (dx || dy) ) {
+			const move = { page: hw.selection.page, strokes: [...hw.selection.strokes], dx, dy };
+			shiftStrokes(move.strokes, dx, dy);
+			hw.selection.box = selectionBox(hw.selection.strokes);
+			recordHandwriting(pane, { move });
+		} else {
+			drawHandwriting(pane);
+		}
+		drawLiveStroke(pane);
+		return;
+	}
+	const { kind, page, points } = hw.selecting;
+	hw.selecting = null;
+	const contains = cancelled ? null : selectionShape(kind, points);
+	const strokes = contains ? page.strokes.filter(stroke => stroke.p.filter(p => contains(p)).length * 2 >= stroke.p.length) : [];
+	hw.selection = strokes.length ? { page, strokes: new Set(strokes), box: selectionBox(strokes) } : null;
+	drawLiveStroke(pane);
+	renderHandwritingToolbar();
+	renderHandwritingRadial();
+}
+
+function selectionShape(kind, points){
+	// a test of a point being inside the rectangle or the lasso; null when it has no area
+	if ( kind === "select-rect" ) {
+		if ( points.length < 2 ) { return null }
+		const [a, b] = [points[0], points.at(-1)];
+		const box = { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
+		if ( box.x1 - box.x0 < 2 || box.y1 - box.y0 < 2 ) { return null }
+		return (p) => pointInBox(p, box);
+	}
+	if ( points.length < 3 ) { return null }
+	return (p) => pointInPolygon(p, points);
+}
+
+function pointInBox([x, y], box){
+	return x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
+}
+
+function pointInPolygon([x, y], polygon){
+	// even-odd: the lasso closes from its last point to its first
+	let inside = false;
+	for ( let i = 0, j = polygon.length - 1; i < polygon.length; j = i++ ) {
+		const [xi, yi] = polygon[i];
+		const [xj, yj] = polygon[j];
+		if ( (yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi ) { inside = !inside }
+	}
+	return inside;
+}
+
+function selectionBox(strokes){
+	const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+	for ( const stroke of strokes ) {
+		box.x0 = Math.min(box.x0, stroke.box.x0);
+		box.y0 = Math.min(box.y0, stroke.box.y0);
+		box.x1 = Math.max(box.x1, stroke.box.x1);
+		box.y1 = Math.max(box.y1, stroke.box.y1);
+	}
+	return box;
+}
+
+function shiftStrokes(strokes, dx, dy){
+	for ( const stroke of strokes ) {
+		for ( const point of stroke.p ) {
+			point[0] = round1(point[0] + dx);
+			point[1] = round1(point[1] + dy);
+		}
+		strokeBounds(stroke);
+	}
+}
+
+function clearSelection(pane){
+	const hw = pane?.hw;
+	if ( !hw ) { return }
+	hw.selection = null;
+	hw.selecting = null;
+	if ( hw.moving ) {
+		hw.moving = null;
+		drawHandwriting(pane);
+	}
+	hw.surface.classList.remove("over-selection");
+	drawLiveStroke(pane);
+	renderHandwritingToolbar();
+	renderHandwritingRadial();
+}
+
+function deleteSelection(pane){
+	// as the eraser does: undoable
+	const hw = pane?.hw;
+	const selection = hw?.selection;
+	if ( !selection ) { return }
+	const removed = [];
+	for ( const stroke of [...selection.strokes] ) {
+		const index = selection.page.strokes.indexOf(stroke);
+		if ( index === -1 ) { continue }
+		removed.push({ stroke, page: selection.page, index });
+		selection.page.strokes.splice(index, 1);
+	}
+	clearSelection(pane);
+	if ( removed.length ) { recordHandwriting(pane, { erase: removed }) }
+}
+
+function drawSelection(ctx, hw){
+	// the rectangle or the lasso being drawn, the selection's dashed box, the selected strokes while they move
+	const accent = getComputedStyle(hw.surface).getPropertyValue("--accent").trim() || "#1e5bd8";
+	const dashed = (page) => {
+		ctx.strokeStyle = accent;
+		ctx.lineWidth = 1.25 / page.scale;
+		ctx.setLineDash([5 / page.scale, 4 / page.scale]);
+	};
+	if ( hw.selecting && hw.selecting.page.shown ) {
+		const { page, kind, points } = hw.selecting;
+		enterPage(ctx, hw, page);
+		dashed(page);
+		ctx.fillStyle = accent;
+		ctx.globalAlpha = 1;
+		ctx.beginPath();
+		if ( kind === "select-rect" && points.length > 1 ) {
+			const [a, b] = [points[0], points.at(-1)];
+			ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+		} else if ( kind === "select-lasso" ) {
+			points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+			if ( points.length > 2 ) { ctx.closePath() }
+		}
+		ctx.stroke();
+		ctx.globalAlpha = 0.08;
+		ctx.fill();
+		ctx.restore();
+	}
+	const selection = hw.selection;
+	if ( selection && selection.page.shown ) {
+		const page = selection.page;
+		const dx = hw.moving?.dx || 0;
+		const dy = hw.moving?.dy || 0;
+		enterPage(ctx, hw, page);
+		ctx.translate(dx, dy);
+		if ( hw.moving ) { drawStrokes(ctx, [...selection.strokes], paperColors(hw).ink) }
+		dashed(page);
+		ctx.globalAlpha = 1;
+		const pad = 4 / page.scale;
+		const box = selection.box;
+		ctx.strokeRect(box.x0 - pad, box.y0 - pad, box.x1 - box.x0 + 2 * pad, box.y1 - box.y0 + 2 * pad);
+		ctx.restore();
+	}
 }
 
 function scheduleLiveStroke(pane){
@@ -1045,7 +1324,7 @@ function pointToSegment(p, a, b){
 	return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]},
+// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}},
 // {pages: [before, after]} (pages added, deleted, cloned, moved) or {paper: [before, after]}
 function recordHandwriting(pane, change){
 	pane.hw.undo.push(change);
@@ -1074,12 +1353,17 @@ function applyHandwritingChange(hw, change, undo){
 		if ( change.focus ) { hw.pageIndex = change.focus[undo ? 0 : 1] }
 	}
 	if ( change.paper ) { hw.doc.paper = { ...change.paper[undo ? 0 : 1] } }
+	if ( change.move ) {
+		const { strokes, dx, dy } = change.move;
+		shiftStrokes(strokes, undo ? -dx : dx, undo ? -dy : dy);
+	}
 }
 
 function undoHandwriting(pane=focusedPane){
 	const hw = pane?.hw;
 	const change = hw?.undo.pop();
 	if ( !change ) { return false }
+	if ( hw.selection ) { clearSelection(pane) }
 	applyHandwritingChange(hw, change, true);
 	hw.redo.push(change);
 	commitHandwriting(pane);
@@ -1090,6 +1374,7 @@ function redoHandwriting(pane=focusedPane){
 	const hw = pane?.hw;
 	const change = hw?.redo.pop();
 	if ( !change ) { return false }
+	if ( hw.selection ) { clearSelection(pane) }
 	applyHandwritingChange(hw, change, false);
 	hw.undo.push(change);
 	commitHandwriting(pane);
@@ -1113,7 +1398,14 @@ function commitHandwriting(pane){
 function handwritingKeydown(pane, e){
 	const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
 	const key = e.key.toLowerCase();
-	if ( mod && key === "z" ) {
+	if ( pane.hw.selection && !mod && (e.key === "Delete" || e.key === "Backspace") ) {
+		e.preventDefault();
+		deleteSelection(pane);
+	} else if ( pane.hw.selection && e.key === "Escape" ) {
+		e.preventDefault();
+		e.stopPropagation();
+		clearSelection(pane);
+	} else if ( mod && key === "z" ) {
 		e.preventDefault();
 		e.shiftKey ? redoHandwriting(pane) : undoHandwriting(pane);
 	} else if ( mod && key === "y" && !e.shiftKey ) {
@@ -1123,7 +1415,7 @@ function handwritingKeydown(pane, e){
 		// Ctrl+0: 100%, Ctrl+= / Ctrl+-: zoom in and out
 		e.preventDefault();
 		zoomHandwriting(pane, e.key === "0" ? 1 : pane.hw.zoom * (e.key === "-" ? 1 / 1.25 : 1.25));
-	} else if ( !mod && !e.altKey && isPaged(pane.hw.doc.paper) && (e.key === "PageDown" || e.key === "PageUp") && handwritingPageView() === "single" ) {
+	} else if ( !mod && !e.altKey && (e.key === "PageDown" || e.key === "PageUp") && oneHandwritingPageShown(pane.hw) ) {
 		e.preventDefault();
 		goToPage(pane.hw.pageIndex + (e.key === "PageDown" ? 1 : -1), pane);
 	}
@@ -1202,7 +1494,7 @@ function openHandwritingRadial(pane, x, y){
 	radial.className = "hw-radial";
 	radial.setAttribute("role", "menu");
 	radial.setAttribute("aria-label", "Tools and colors");
-	const size = 216;
+	const size = 264;
 	const margin = 8;
 	radial.style.left = `${Math.round(Math.min(window.innerWidth - size / 2 - margin, Math.max(size / 2 + margin, x)))}px`;
 	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin, Math.max(size / 2 + margin, y)))}px`;
@@ -1231,8 +1523,10 @@ function renderHandwritingRadial(){
 	const radial = handwritingRadial?.el;
 	if ( !radial ) { return }
 	const tool = handwritingState.tool;
-	const penTool = tool === "eraser" ? "ballpen" : tool;
+	const penTool = penOfTool(tool);
 	const current = handwritingState.colors[penTool];
+	const width = handwritingState.widths[penTool];
+	const selected = Boolean(handwritingRadial.pane.hw?.selection);
 	const colors = penTool === "highlighter" ? handwritingHighlights : handwritingColors;
 	const ring = (items, radius) => items.map((item, i) => {
 		const angle = -Math.PI / 2 + i * 2 * Math.PI / items.length;
@@ -1240,39 +1534,53 @@ function renderHandwritingRadial(){
 		item.style.top = `calc(50% + ${(Math.sin(angle) * radius).toFixed(1)}px)`;
 		return item;
 	});
-	const tools = ["pencil", "ballpen", "marker", "highlighter", "eraser"].map(name => {
-		// the toolbar's own icon
-		const source = document.querySelector(`#sub-bar [data-hw-tool="${name}"]`);
+	const item = (className, label, checked) => {
 		const button = document.createElement("button");
 		button.type = "button";
-		button.className = "hw-radial-item hw-radial-tool";
+		button.className = `hw-radial-item ${className}`;
 		button.setAttribute("role", "menuitemradio");
-		button.setAttribute("aria-checked", String(name === tool));
-		button.title = source?.title.split(" (")[0] || name;
-		button.setAttribute("aria-label", button.title);
+		button.setAttribute("aria-checked", String(checked));
+		button.title = label;
+		button.setAttribute("aria-label", label);
+		return button;
+	};
+	const refocus = (selector) => radial.querySelector(selector)?.focus({ preventScroll: true });
+	const toolNames = [...Object.keys(handwritingTools), "eraser", ...Object.keys(handwritingSelectTools)];
+	const tools = toolNames.map(name => {
+		// the toolbar's own icon
+		const source = document.querySelector(`#sub-bar [data-hw-tool="${name}"]`);
+		const button = item("hw-radial-tool", source?.getAttribute("aria-label") || name, name === tool);
 		button.dataset.hwRadialTool = name;
 		button.innerHTML = source?.querySelector("svg")?.outerHTML || "";
+		markSelectionClear(button, name === tool && selected);
 		button.addEventListener("click", () => {
-			setHandwritingTool(name);
+			pickHandwritingTool(name, handwritingRadial.pane);
 			renderHandwritingRadial();
-			radial.querySelector(`[data-hw-radial-tool="${name}"]`)?.focus({ preventScroll: true });
+			refocus(`[data-hw-radial-tool="${name}"]`);
 		});
 		return button;
 	});
 	const swatches = colors.map(color => {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "hw-radial-item hw-swatch hw-radial-color" + (color === "ink" ? " ink" : "") + (penTool === "highlighter" ? " highlight" : "");
-		button.setAttribute("role", "menuitemradio");
-		button.setAttribute("aria-checked", String(tool !== "eraser" && color === current));
-		button.title = color === "ink" ? "Ink (shows on the paper)" : color;
-		button.setAttribute("aria-label", button.title);
+		const button = item("hw-swatch hw-radial-color" + (color === "ink" ? " ink" : "") + (penTool === "highlighter" ? " highlight" : ""),
+			color === "ink" ? "Ink (shows on the paper)" : color, tool !== "eraser" && color === current);
 		button.dataset.hwRadialColor = color;
 		if ( color !== "ink" ) { button.style.setProperty("--swatch", color) }
 		button.addEventListener("click", () => {
-			if ( tool === "eraser" ) { handwritingState.tool = penTool }
 			setHandwritingColor(color);
 			closeHandwritingRadial(true);
+		});
+		return button;
+	});
+	// the line's thickness: the dots of the toolbar's Width menu
+	const widths = Object.keys(handwritingWidths).map(key => {
+		const label = { S: "Thin", M: "Medium", L: "Thick" }[key];
+		const button = item("hw-radial-width", `${label} line`, tool !== "eraser" && key === width);
+		button.dataset.hwRadialWidth = key;
+		button.innerHTML = `<span class="hw-width-dot" style="--dot: ${{ S: 3, M: 6, L: 10 }[key]}px" aria-hidden="true"></span>`;
+		button.addEventListener("click", () => {
+			setHandwritingWidth(key);
+			renderHandwritingRadial();
+			refocus(`[data-hw-radial-width="${key}"]`);
 		});
 		return button;
 	});
@@ -1283,7 +1591,7 @@ function renderHandwritingRadial(){
 	center.title = "Close (Esc)";
 	center.setAttribute("aria-label", "Close");
 	center.addEventListener("click", () => closeHandwritingRadial(true));
-	radial.replaceChildren(...ring(swatches, 82), ...ring(tools, 46), center);
+	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center);
 }
 
 document.addEventListener("pointerdown", (e) => {
@@ -1298,16 +1606,22 @@ function changePaper(values, pane=focusedPane){
 	if ( !hw ) { return }
 	const before = { ...hw.doc.paper };
 	const after = normalizePaper({ ...before, ...values });
-	// pageless stays pageless, pages stay pages: the drawing would not fit
-	if ( isPaged(before) !== isPaged(after) ) { after.size = before.size }
+	// Infinite stays Infinite, sheets stay sheets: the drawing would not fit
+	if ( isSheet(before) !== isSheet(after) ) { after.size = before.size }
 	if ( JSON.stringify(before) === JSON.stringify(after) ) { return }
+	if ( hw.selection ) { clearSelection(pane) }
 	hw.doc.paper = after;
 	recordHandwriting(pane, { paper: [before, after] });
 }
 
 // pages
+function oneHandwritingPageShown(hw){
+	// Infinite pages always, sheets when set so (Settings > Handwriting)
+	return !isSheet(hw.doc.paper) || handwritingPageView() === "single";
+}
+
 function currentPageIndex(hw){
-	if ( handwritingPageView() === "single" ) { return hw.pageIndex }
+	if ( oneHandwritingPageShown(hw) ) { return hw.pageIndex }
 	// the page at the top third of the view
 	const line = hw.scroll.getBoundingClientRect().top + hw.scroll.clientHeight / 3 - hw.surface.getBoundingClientRect().top;
 	let index = 0;
@@ -1316,17 +1630,19 @@ function currentPageIndex(hw){
 }
 
 function setCurrentPage(hw, index){
-	if ( handwritingPageView() !== "single" ) { hw.pageIndex = index }
+	if ( !oneHandwritingPageShown(hw) ) { hw.pageIndex = index }
 }
 
 function goToPage(index, pane=focusedPane){
 	const hw = pane?.hw;
-	if ( !hw || !isPaged(hw.doc.paper) ) { return }
+	if ( !hw ) { return }
 	index = Math.max(0, Math.min(index, hw.doc.pages.length - 1));
+	if ( hw.selection && oneHandwritingPageShown(hw) && index !== hw.pageIndex ) { clearSelection(pane) }
 	hw.pageIndex = index;
-	if ( handwritingPageView() === "single" ) {
+	if ( oneHandwritingPageShown(hw) ) {
 		layoutHandwriting(pane);
 		hw.scroll.scrollTop = 0;
+		hw.scroll.scrollLeft = 0;
 	} else {
 		const page = hw.doc.pages[index];
 		const offset = hw.surface.getBoundingClientRect().top - hw.scroll.getBoundingClientRect().top + hw.scroll.scrollTop;
@@ -1340,7 +1656,8 @@ function goToPage(index, pane=focusedPane){
 function changePages(pane, edit, focusAfter=null){
 	// edit: the pages' list changed in place; undoable as one step
 	const hw = pane?.hw;
-	if ( !hw || !isPaged(hw.doc.paper) ) { return }
+	if ( !hw ) { return }
+	if ( hw.selection ) { clearSelection(pane) }
 	const before = hw.doc.pages.slice();
 	const focusBefore = hw.pageIndex;
 	const after = before.slice();
@@ -1384,7 +1701,7 @@ function movePage(from, to, pane=focusedPane){
 // the side bar's table of contents shows the pages of a paged handwriting document (toc.js)
 function focusedPagedHandwriting(){
 	const hw = focusedPane?.hw;
-	return hw && isPaged(hw.doc.paper) && isHandwritingTab(getActiveTab()) ? hw : null;
+	return hw && isHandwritingTab(getActiveTab()) ? hw : null;
 }
 
 function syncPagesLabels(){
@@ -1392,8 +1709,13 @@ function syncPagesLabels(){
 	const pages = Boolean(focusedPagedHandwriting());
 	const tab = document.getElementById("toc-tab");
 	if ( tab && tab.textContent !== (pages ? "Pages" : "Contents") ) { tab.textContent = pages ? "Pages" : "Contents" }
-	const head = document.querySelector("#toc-head .file-tree-title");
-	if ( head && head.textContent !== (pages ? "Pages" : "Contents") ) { head.textContent = pages ? "Pages" : "Contents" }
+	// the side bar's head, and the new window's own panel (docwindow.js)
+	for ( const head of document.querySelectorAll("#toc-head .file-tree-title, #doc-window-toc .file-tree-title") ) {
+		if ( head.textContent !== (pages ? "Pages" : "Contents") ) { head.textContent = pages ? "Pages" : "Contents" }
+	}
+	const windowItem = document.querySelector('#doc-window-menu-list [data-action="toc"]');
+	const itemLabel = pages ? "Show Pages" : "Show Table of Contents";
+	if ( windowItem && windowItem.textContent !== itemLabel ) { windowItem.textContent = itemLabel }
 	document.body.classList.toggle("toc-pages", pages);
 }
 
@@ -1405,7 +1727,7 @@ function renderHandwritingPages(){
 	const paper = hw.doc.paper;
 	const colors = paperColors(hw);
 	const signature = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + p.strokes.length + ":" + thumbRevision(p)).join();
-	const lists = document.querySelectorAll("#file-tree .toc-list, #toc-panel .toc-list");
+	const lists = document.querySelectorAll("#file-tree .toc-list, #toc-panel .toc-list, #doc-window-toc .toc-list");
 	if ( signature === handwritingPagesSignature && [...lists].every(l => l.querySelector(".hw-page-row")) ) { markCurrentPage(); return true }
 	handwritingPagesSignature = signature;
 	const size = pageSize(paper);
@@ -1430,7 +1752,19 @@ function thumbRevision(page){
 	return page.strokes.length ? page.strokes.at(-1).p.length + page.strokes[0].p.length : 0;
 }
 
+function infiniteThumbArea(page){
+	// an Infinite page's thumbnail: from its top left to what was drawn (at least 800 x 600), in a 4:3 frame
+	let w = 800;
+	let h = 600;
+	for ( const stroke of page.strokes ) {
+		w = Math.max(w, stroke.box.x1);
+		h = Math.max(h, stroke.box.y1);
+	}
+	return w / h > 4 / 3 ? { w, h: w * 3 / 4 } : { w: h * 4 / 3, h };
+}
+
 function pageRow(hw, page, i, size, colors){
+	size ||= infiniteThumbArea(page);
 	const li = document.createElement("li");
 	const row = document.createElement("button");
 	row.className = "tree-row toc-row hw-page-row";
@@ -1524,13 +1858,17 @@ function renderHandwritingToolbar(){
 	const shown = handwritingFocused();
 	document.body.classList.toggle("handwriting-focused", shown);
 	const hw = shown ? focusedPane?.hw : null;
-	const paged = Boolean(hw && isPaged(hw.doc.paper));
+	const paged = Boolean(hw);
 	document.body.classList.toggle("handwriting-paged", paged);
 	const tool = handwritingState.tool;
+	const selected = Boolean(hw?.selection);
 	for ( const button of document.querySelectorAll("[data-hw-tool]") ) {
-		button.setAttribute("aria-pressed", String(button.dataset.hwTool === tool));
+		const active = button.dataset.hwTool === tool;
+		button.setAttribute("aria-pressed", String(active));
+		markSelectionClear(button, active && selected);
 	}
-	const penTool = tool === "eraser" ? null : tool;
+	// the eraser has no color; a selection tool shows the last pen's
+	const penTool = tool === "eraser" ? null : penOfTool(tool);
 	const color = penTool ? handwritingState.colors[penTool] : null;
 	const swatch = document.getElementById("tb-hw-color-swatch");
 	if ( swatch ) {
@@ -1553,19 +1891,37 @@ function renderHandwritingToolbar(){
 	const redo = document.getElementById("tb-hw-redo");
 	if ( undo ) { undo.disabled = !hw?.undo.length }
 	if ( redo ) { redo.disabled = !hw?.redo.length }
-	const zoom = document.getElementById("tb-hw-zoom");
-	if ( zoom ) { zoom.textContent = `${Math.round((hw?.zoom ?? 1) * 100)}%` }
-	for ( const pane of panes ) { pane.hw?.surface.classList.toggle("erasing", tool === "eraser") }
+	const percent = `${Math.round((hw?.zoom ?? 1) * 100)}%`;
+	for ( const id of ["tb-hw-zoom", "tb-hw-zoom-value"] ) {
+		const el = document.getElementById(id);
+		if ( el && el.textContent !== percent ) { el.textContent = percent }
+	}
+	const zoomOut = document.getElementById("tb-hw-zoom-out");
+	const zoomIn = document.getElementById("tb-hw-zoom-in");
+	if ( zoomOut ) { zoomOut.disabled = (hw?.zoom ?? 1) <= handwritingZoomRange[0] }
+	if ( zoomIn ) { zoomIn.disabled = (hw?.zoom ?? 1) >= handwritingZoomRange[1] }
+	for ( const pane of panes ) {
+		pane.hw?.surface.classList.toggle("erasing", tool === "eraser");
+		pane.hw?.surface.classList.toggle("selecting", isSelectTool(tool));
+	}
 	renderPaperMenu(hw);
 	if ( paged ) {
-		const single = handwritingPageView() === "single";
+		const single = oneHandwritingPageShown(hw);
 		const index = currentPageIndex(hw);
 		document.getElementById("tb-hw-prev").disabled = index <= 0;
 		document.getElementById("tb-hw-next").disabled = index >= hw.doc.pages.length - 1;
 		document.getElementById("tb-hw-page-label").textContent = `${index + 1} / ${hw.doc.pages.length}`;
-		document.getElementById("tb-hw-page-label").title = single ? "One page at a time (Settings > Handwriting)" : "Pages stacked (Settings > Handwriting)";
+		document.getElementById("tb-hw-page-label").title = !isSheet(hw.doc.paper) ? "Infinite pages: one at a time" : single ? "One page at a time (Settings > Handwriting)" : "Pages stacked (Settings > Handwriting)";
 	}
 	syncPagesLabels();
+}
+
+function markSelectionClear(button, on){
+	// the selection tool in use, with a selection: an × that lets it go
+	if ( !isSelectTool(button.dataset.hwTool || button.dataset.hwRadialTool) ) { return }
+	button.classList.toggle("has-selection", on);
+	button.dataset.label ??= button.getAttribute("aria-label");
+	button.setAttribute("aria-label", on ? "Clear selection" : button.dataset.label);
 }
 
 function renderPaperMenu(hw){
@@ -1579,7 +1935,7 @@ function renderPaperMenu(hw){
 		option.setAttribute("aria-checked", String(option.dataset.paperColor === paper.color));
 	}
 	const sizes = menu.querySelector(".hw-paper-sizes");
-	sizes.hidden = !isPaged(paper);
+	sizes.hidden = !isSheet(paper);
 	for ( const option of menu.querySelectorAll("[data-hw-size]") ) {
 		option.setAttribute("aria-checked", String(option.dataset.hwSize === paper.size));
 	}
@@ -1592,7 +1948,11 @@ function renderPaperMenu(hw){
 	for ( const option of menu.querySelectorAll("[data-margin-color]") ) {
 		option.setAttribute("aria-checked", String(option.dataset.marginColor === paper.marginColor));
 	}
+	for ( const option of menu.querySelectorAll("[data-hw-margin-sides]") ) {
+		option.setAttribute("aria-checked", String(option.dataset.hwMarginSides === paper.marginSides));
+	}
 	menu.querySelector(".hw-margin-swatches").hidden = paper.margin === "none";
+	menu.querySelector(".hw-margin-sides-chips").hidden = paper.margin === "none";
 	const custom = document.getElementById("tb-hw-paper-custom");
 	if ( custom && paper.color !== "theme" ) { custom.value = paper.color }
 	const marginCustom = document.getElementById("tb-hw-margin-custom");
@@ -1607,7 +1967,7 @@ function setupHandwritingToolbar(){
 		select.querySelector(".block-select-btn").setAttribute("aria-expanded", "false");
 	};
 	for ( const button of bar.querySelectorAll("[data-hw-tool]") ) {
-		button.addEventListener("click", () => setHandwritingTool(button.dataset.hwTool));
+		button.addEventListener("click", () => pickHandwritingTool(button.dataset.hwTool));
 	}
 	document.getElementById("tb-hw-color-custom")?.addEventListener("input", (e) => setHandwritingColor(e.target.value));
 	for ( const option of bar.querySelectorAll("[data-hw-width]") ) {
@@ -1621,7 +1981,13 @@ function setupHandwritingToolbar(){
 	document.getElementById("tb-hw-prev")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) - 1));
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
 	document.getElementById("tb-hw-add-page")?.addEventListener("click", () => focusedPane?.hw && addPage(currentPageIndex(focusedPane.hw)));
-	document.getElementById("tb-hw-zoom")?.addEventListener("click", () => zoomHandwriting(focusedPane, 1));
+	// the zoom's widget (it opens as the other selects of the toolbar do): it stays open for another step
+	document.getElementById("tb-hw-zoom-out")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom / 1.25));
+	document.getElementById("tb-hw-zoom-in")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom * 1.25));
+	document.getElementById("tb-hw-zoom-reset")?.addEventListener("click", (e) => {
+		zoomHandwriting(focusedPane, 1);
+		close(e.target.closest(".block-select"));
+	});
 	// the highlighter's own colors next to the pens' ones
 	const grid = document.getElementById("tb-hw-swatches");
 	if ( grid && !grid.children.length ) {
@@ -1655,12 +2021,14 @@ function setupHandwritingToolbar(){
 				<div class="hw-chips">${radio("data-hw-orientation", "portrait", "Portrait")}${radio("data-hw-orientation", "landscape", "Landscape")}</div>
 				<div class="hw-menu-title muted small">Margins</div>
 				<div class="hw-chips hw-margin-chips">${Object.entries(handwritingMargins).map(([key, [label]]) => radio("data-hw-margin", key, label)).join("")}</div>
+				<div class="hw-chips hw-margin-chips hw-margin-sides-chips" aria-label="Margin sides">${Object.entries(handwritingMarginSides).map(([key, label]) => radio("data-hw-margin-sides", key, label)).join("")}</div>
 				<div class="hw-paper-swatches hw-margin-swatches" aria-label="Margin color">${marginSwatchesHtml("#e57373", "tb-hw-margin")}</div>
 			</div>`;
 		paperMenu.querySelectorAll("[data-hw-pattern]").forEach(b => b.addEventListener("click", () => changePaper({ pattern: b.dataset.hwPattern })));
 		paperMenu.querySelectorAll("[data-hw-size]").forEach(b => b.addEventListener("click", () => changePaper({ size: b.dataset.hwSize })));
 		paperMenu.querySelectorAll("[data-hw-orientation]").forEach(b => b.addEventListener("click", () => changePaper({ orientation: b.dataset.hwOrientation })));
 		paperMenu.querySelectorAll("[data-hw-margin]").forEach(b => b.addEventListener("click", () => changePaper({ margin: b.dataset.hwMargin })));
+		paperMenu.querySelectorAll("[data-hw-margin-sides]").forEach(b => b.addEventListener("click", () => changePaper({ marginSides: b.dataset.hwMarginSides })));
 		setupPaperSwatches(paperMenu.querySelector("#tb-hw-paper-colors"), (color) => changePaper({ color }));
 		setupMarginSwatches(paperMenu, (marginColor) => changePaper({ marginColor }));
 	}

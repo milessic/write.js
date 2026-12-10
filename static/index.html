@@ -180,6 +180,8 @@
 					<button class="small-btn hw-tool-btn" data-hw-tool="marker" title="Marker" aria-label="Marker" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 4 7 7-7.5 7.5a2 2 0 0 1-2.8 0l-4.2-4.2a2 2 0 0 1 0-2.8Z"/><path d="M5.5 15.5 3 21l5.5-2.5"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="highlighter" title="Highlighter" aria-label="Highlighter" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="eraser" title="Eraser (removes whole strokes; a pen's eraser end works too)" aria-label="Eraser" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
+					<button class="small-btn hw-tool-btn" data-hw-tool="select-rect" title="Rectangle selection (drag inside it to move, Delete removes, Esc lets go)" aria-label="Rectangle selection" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M11 4h2M17 4h2a1 1 0 0 1 1 1v2M20 11v2M20 17v2a1 1 0 0 1-1 1h-2M13 20h-2M7 20H5a1 1 0 0 1-1-1v-2M4 13v-2"/></svg></button>
+					<button class="small-btn hw-tool-btn" data-hw-tool="select-lasso" title="Lasso selection (drag inside it to move, Delete removes, Esc lets go)" aria-label="Lasso selection" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17.5C4.6 16.4 3 14.4 3 12c0-4 4-7 9-7s9 3 9 7-4 7-9 7c-.9 0-1.8-.1-2.6-.3" stroke-dasharray="3 2.5"/><circle cx="7.5" cy="19" r="1.8"/><path d="M7 21c-.3.9-1 1.5-2 1.7"/></svg></button>
 				</div>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
 				<div class="block-select handwriting-tool" id="tb-hw-color">
@@ -210,7 +212,17 @@
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
 				<button class="small-btn handwriting-tool" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
 				<button class="small-btn handwriting-tool" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
-				<button class="small-btn handwriting-tool hw-zoom" id="tb-hw-zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-); click: back to 100%" aria-label="Zoom, click to reset">100%</button>
+				<div class="block-select handwriting-tool" id="tb-hw-zoom-select">
+					<button class="small-btn block-select-btn hw-zoom" id="tb-hw-zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0)" aria-label="Zoom" aria-haspopup="menu" aria-expanded="false">100%</button>
+					<div class="menu block-select-menu hw-zoom-menu" role="menu" aria-label="Zoom">
+						<div class="hw-zoom-row">
+							<button class="small-btn" id="tb-hw-zoom-out" role="menuitem" title="Zoom out (Ctrl+-)" aria-label="Zoom out">−</button>
+							<span class="hw-zoom-value" id="tb-hw-zoom-value" aria-live="polite">100%</span>
+							<button class="small-btn" id="tb-hw-zoom-in" role="menuitem" title="Zoom in (Ctrl+=)" aria-label="Zoom in">+</button>
+						</div>
+						<button role="menuitem" id="tb-hw-zoom-reset" title="Ctrl+0">Reset to 100%</button>
+					</div>
+				</div>
 </div>
 		</div>
 		<!-- search in the focused document: the menu or Ctrl+F / Cmd+F (search.js) -->

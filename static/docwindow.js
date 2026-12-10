@@ -75,7 +75,14 @@ function closeDocWindow(){
 function toggleDocWindowMenu(e){
 	// the click mustn't reach the document, which closes the menu
 	e?.stopPropagation();
-	document.getElementById("doc-window-menu-list").classList.toggle("menu-opened");
+	const list = document.getElementById("doc-window-menu-list");
+	// a handwriting document has no text to search, insert into or copy (handwriting.js)
+	const drawing = typeof isHandwritingTab !== "undefined" && isHandwritingTab(docWindowTab ?? getActiveTab());
+	for ( const action of ["find", "insert-html", "insert-markdown", "copy-md", "export-md"] ) {
+		const item = list.querySelector(`[data-action="${action}"]`);
+		if ( item ) { item.disabled = drawing }
+	}
+	list.classList.toggle("menu-opened");
 }
 
 function closeDocWindowMenu(){

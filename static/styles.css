@@ -2789,7 +2789,9 @@ body.focus-mode:not(.focus-editors) .editor-resizer { display: none; }
 	position: relative;
 	flex: 1 0 auto;
 	min-height: 8rem;
+	/* clip: not a scroll container, so it can't scroll away from the pointer (Safari); hidden where clip is unknown */
 	overflow: hidden;
+	overflow: clip;
 	color: var(--ink);
 	background: var(--paper, var(--surface));
 	cursor: crosshair;
@@ -3075,9 +3077,9 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 .hw-radial {
 	position: fixed;
 	z-index: 1000;
-	width: 216px;
-	height: 216px;
-	margin: -108px 0 0 -108px;
+	width: 264px;
+	height: 264px;
+	margin: -132px 0 0 -132px;
 	border-radius: 50%;
 	color: var(--ink);
 	background: var(--surface);
@@ -3086,13 +3088,25 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 	animation: hw-radial-in .12s ease-out;
 }
 .hw-radial::before {
-	/* the inner ring of tools */
+	/* the middle ring of tools */
 	content: "";
 	position: absolute;
 	inset: 46px;
 	border-radius: 50%;
 	background: color-mix(in srgb, var(--ink) 6%, var(--surface));
 	border: 1px solid var(--line);
+}
+.hw-radial::after {
+	/* the inner ring of the line's thickness */
+	content: "";
+	position: absolute;
+	inset: 86px;
+	border-radius: 50%;
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+.hw-radial > * {
+	z-index: 1;
 }
 @keyframes hw-radial-in {
 	from { transform: scale(.85); opacity: 0 }
@@ -3199,4 +3213,81 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 .hw-chips.hw-margin-chips {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
+}
+.hw-margin-sides-chips[hidden] {
+	display: none;
+}
+.hw-new-paper .hw-margin-sides {
+	margin-top: .35rem;
+}
+/* the zoom's widget */
+.hw-zoom-menu.menu-opened {
+	flex-direction: column;
+	gap: .35rem;
+	padding: .5rem;
+	min-width: 10rem;
+}
+.hw-zoom-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: .5rem;
+}
+.hw-zoom-row .small-btn {
+	min-width: 2rem;
+	justify-content: center;
+	font-size: 1.1rem;
+}
+.hw-zoom-value {
+	font-variant-numeric: tabular-nums;
+}
+.hw-radial-width {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	border: 1px solid transparent;
+	color: var(--ink);
+	background: transparent;
+}
+.hw-radial-width .hw-width-dot {
+	margin: 0;
+}
+.hw-radial-width:hover {
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.hw-radial-width[aria-checked="true"] {
+	color: var(--accent);
+	border-color: var(--accent);
+}
+
+/* selection: the tool in use with a selection carries an × that lets it go */
+.hw-surface.selecting {
+	cursor: crosshair;
+}
+.hw-surface.selecting.over-selection {
+	cursor: move;
+}
+.hw-tool-btn.has-selection,
+.hw-radial-tool.has-selection {
+	position: relative;
+}
+.hw-tool-btn.has-selection::after,
+.hw-radial-tool.has-selection::after {
+	content: "×";
+	position: absolute;
+	top: -5px;
+	right: -5px;
+	display: grid;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	font-size: 12px;
+	line-height: 1;
+	font-weight: 700;
+	color: #fff;
+	background: var(--danger, #c0392b);
+	box-shadow: 0 0 0 1.5px var(--surface);
 }
