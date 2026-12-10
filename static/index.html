@@ -173,8 +173,13 @@
 						<button role="menuitem" data-block="inserttab" title="In a list: move the item right">Insert Tab</button>
 					</div>
 				</div>
-							<!-- a handwriting document's tools, in place of the text ones (handwriting.js) -->
+				<!-- a handwriting document's tools, in place of the text ones (handwriting.js); undo and redo first, where
+				     a phone shows them on the toolbar's first row -->
+				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
 				<div class="hw-tools handwriting-tool" role="group" aria-label="Drawing tools">
+					<button class="small-btn hw-tool-btn" data-hw-tool="pan" title="Pan: drag to move the canvas, nothing is drawn (Space or the middle button do it with any tool)" aria-label="Pan" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v1"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="pencil" title="Pencil" aria-label="Pencil" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="ballpen" title="Ballpen" aria-label="Ballpen" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.7 4.3a2.4 2.4 0 0 1 3.4 0l.6.6a2.4 2.4 0 0 1 0 3.4L9 19l-5 1 1-5Z"/><path d="M13 7l4 4"/><circle cx="4.5" cy="19.5" r=".5" fill="currentColor"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="marker" title="Marker" aria-label="Marker" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 4 7 7-7.5 7.5a2 2 0 0 1-2.8 0l-4.2-4.2a2 2 0 0 1 0-2.8Z"/><path d="M5.5 15.5 3 21l5.5-2.5"/></svg></button>
@@ -182,6 +187,30 @@
 					<button class="small-btn hw-tool-btn" data-hw-tool="eraser" title="Eraser (removes whole strokes; a pen's eraser end works too)" aria-label="Eraser" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="select-rect" title="Rectangle selection (drag inside it to move, Delete removes, Esc lets go)" aria-label="Rectangle selection" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M11 4h2M17 4h2a1 1 0 0 1 1 1v2M20 11v2M20 17v2a1 1 0 0 1-1 1h-2M13 20h-2M7 20H5a1 1 0 0 1-1-1v-2M4 13v-2"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="select-lasso" title="Lasso selection (drag inside it to move, Delete removes, Esc lets go)" aria-label="Lasso selection" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17.5C4.6 16.4 3 14.4 3 12c0-4 4-7 9-7s9 3 9 7-4 7-9 7c-.9 0-1.8-.1-2.6-.3" stroke-dasharray="3 2.5"/><circle cx="7.5" cy="19" r="1.8"/><path d="M7 21c-.3.9-1 1.5-2 1.7"/></svg></button>
+				</div>
+				<!-- shapes: which one, and their settings (handwriting.js) -->
+				<div class="block-select handwriting-tool" id="tb-hw-shapes">
+					<button class="small-btn block-select-btn hw-shapes-btn" id="tb-hw-shapes-btn" title="Shapes: line, rectangle, circle (Shift: square or circle, Ctrl/Cmd: from the middle)" aria-label="Shapes" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"><span class="hw-shapes-icon" id="tb-hw-shapes-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/></svg></span><span class="block-select-caret" aria-hidden="true">▾</span></button>
+					<div class="menu block-select-menu hw-shapes-menu" role="menu" aria-label="Shapes">
+						<div class="hw-shape-options">
+							<button class="hw-shape-option" role="menuitemradio" data-hw-tool="shape-line" aria-checked="false" aria-label="Line" title="Line"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20 20 4"/></svg><span>Line</span></button>
+							<button class="hw-shape-option" role="menuitemradio" data-hw-tool="shape-rect" aria-checked="false" aria-label="Rectangle" title="Rectangle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/></svg><span>Rectangle</span></button>
+							<button class="hw-shape-option" role="menuitemradio" data-hw-tool="shape-ellipse" aria-checked="false" aria-label="Circle" title="Circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg><span>Circle</span></button>
+						</div>
+						<div class="hw-shape-setting" data-shape-for="shape-line">
+							<label class="check"><input type="checkbox" id="tb-hw-shape-align">Align</label>
+							<label class="hw-shape-number">within <input type="text" inputmode="decimal" id="tb-hw-shape-snap" size="4" aria-label="Align radius in degrees"> °</label>
+						</div>
+						<div class="hw-shape-setting" data-shape-for="shape-rect">
+							<label class="hw-shape-number">Corner radius <input type="text" inputmode="decimal" id="tb-hw-shape-radius" size="4" aria-label="Corner radius in px"> px</label>
+						</div>
+						<div class="hw-menu-title muted small">Border color</div>
+						<div class="hw-paper-swatches" id="tb-hw-shape-border"></div>
+						<div class="hw-shape-fill-section" id="tb-hw-shape-fill-section">
+							<div class="hw-menu-title muted small">Fill color</div>
+							<div class="hw-paper-swatches" id="tb-hw-shape-fill"></div>
+						</div>
+					</div>
 				</div>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
 				<div class="block-select handwriting-tool" id="tb-hw-color">
@@ -210,8 +239,6 @@
 				<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-next" title="Next page" aria-label="Next page">›</button>
 				<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-add-page" title="Add a page after this one" aria-label="Add page">+ Page</button>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
-				<button class="small-btn handwriting-tool" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
-				<button class="small-btn handwriting-tool" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>↷</button>
 				<button class="small-btn handwriting-tool" id="tb-hw-realign" title="Realign pen: the ink lands away from the pen? This puts it back under it, as reloading the page would (Save does it too)" aria-label="Realign pen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
 				<div class="block-select handwriting-tool" id="tb-hw-zoom-select">
 					<button class="small-btn block-select-btn hw-zoom" id="tb-hw-zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0)" aria-label="Zoom" aria-haspopup="menu" aria-expanded="false">100%</button>

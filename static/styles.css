@@ -3324,3 +3324,97 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 	font-size: .8rem;
 	padding: .1rem .3rem;
 }
+/* shapes (handwriting.js): which one, the line's and the rectangle's settings, the border and fill colors */
+.hw-shapes-btn .hw-shapes-icon {
+	display: inline-grid;
+	place-items: center;
+}
+.hw-shapes-btn[aria-pressed="true"] {
+	color: var(--accent-ink);
+	background: var(--accent);
+}
+.hw-shapes-menu.menu-opened {
+	flex-direction: column;
+	gap: .35rem;
+	padding: .5rem;
+	min-width: 14rem;
+}
+.hw-shape-options {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: .25rem;
+}
+.hw-shape-option {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: .15rem;
+	padding: .35rem .25rem;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	font-size: .75rem;
+}
+.hw-shape-option[aria-checked="true"] {
+	border-color: var(--accent);
+	color: var(--accent);
+	font-weight: 700;
+}
+.hw-shape-setting {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .25rem .75rem;
+	padding: .15rem 0;
+}
+.hw-shape-setting[hidden] {
+	display: none;
+}
+.hw-shape-number {
+	display: inline-flex;
+	align-items: center;
+	gap: .3rem;
+	white-space: nowrap;
+}
+.hw-shape-number input {
+	width: 4rem;
+	padding: .1rem .3rem;
+	font-variant-numeric: tabular-nums;
+}
+.hw-shape-number input:disabled {
+	opacity: .5;
+}
+.hw-shape-number input.invalid {
+	outline: 2px solid var(--danger, #c0392b);
+	outline-offset: 1px;
+}
+.hw-shapes-menu .hw-paper-swatches .hw-swatch {
+	width: 1.4rem;
+	height: 1.4rem;
+}
+/* ten tools on the circle's middle ring */
+.hw-radial .hw-radial-tool {
+	width: 29px;
+	height: 29px;
+}
+.hw-shapes-menu .hw-shape-number,
+.hw-shapes-menu .hw-shape-setting > label.check {
+	display: inline-flex;
+	flex-direction: row;
+	align-items: center;
+	width: auto;
+	margin: 0;
+}
+.hw-shape-fill-section[hidden] {
+	display: none;
+}
+/* undo and redo: the first buttons, big enough for a finger */
+.hw-history-btn {
+	min-width: 2.25rem;
+	justify-content: center;
+}
+@media (pointer: coarse) {
+	.hw-history-btn {
+		min-width: 2.75rem;
+		min-height: 2.5rem;
+	}
+}

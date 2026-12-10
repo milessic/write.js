@@ -247,8 +247,9 @@ def test_pages_in_the_side_bar(app):
 	assert app.locator("#file-tree .hw-page-row").count() == 1
 	assert app.locator("#file-tree .hw-page-row .hw-thumb").count() == 1
 	app.click("#file-tree .hw-add-page")
+	app.wait_for_function("focusedPane.hw.doc.pages.length === 2 && document.querySelectorAll('#file-tree .hw-page-row').length === 2")
 	app.click("#file-tree .hw-add-page")
-	assert app.locator("#file-tree .hw-page-row").count() == 3
+	app.wait_for_function("focusedPane.hw.doc.pages.length === 3 && document.querySelectorAll('#file-tree .hw-page-row').length === 3")
 	ids = app.evaluate("focusedPane.hw.doc.pages.map(p => p.id)")
 	# a stroke on the first page, then cloned
 	first = page_box(app, 0)
@@ -459,7 +460,7 @@ def test_right_button_opens_the_circle_of_tools_and_colors(app):
 	radial = app.locator(".hw-radial")
 	assert radial.is_visible()
 	assert strokes(app) == []
-	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 7
+	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 11
 	assert app.locator('.hw-radial [data-hw-radial-tool="ballpen"]').get_attribute("aria-checked") == "true"
 	# around the click
 	rbox = radial.bounding_box()
@@ -1049,3 +1050,269 @@ def test_pages_can_be_named(app):
 	app.evaluate("openDocumentInTab('sketch')")
 	app.wait_for_selector(SURFACE)
 	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.name)") == ["", "Notes", "Notes"]
+
+
+# WebKit (Safari, iPad, the desktop app): realigned by itself once a scroll, a pan or a zoom settles
+def realigns(page):
+	return page.evaluate("focusedPane.hw.realigns || 0")
+
+
+def test_auto_realign_after_scrolling_settles(app):
+	assert app.evaluate("handwritingAutoRealign") is False  # Chromium: not needed
+	app.evaluate("handwritingAutoRealign = true")
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.wait_for_timeout(400)
+	start = realigns(app)
+	# the part of the editor in view (the surface's top is scrolled away)
+	box = app.evaluate("(() => { const r = focusedPane.hw.scroll.getBoundingClientRect(); return {x: r.left, y: r.top} })()")
+	app.mouse.move(box["x"] + 300, box["y"] + 300)
+	for _ in range(3):
+		app.mouse.wheel(0, 120)
+	app.wait_for_timeout(500)
+	assert realigns(app) == start + 1  # once, after the scroll settled
+	app.wait_for_timeout(600)
+	assert realigns(app) == start + 1  # and the scroll it puts back doesn't start it again
+	assert app.evaluate("focusedPane.hw.lastRealign.auto") is True
+	# a pan with Space: after it
+	app.locator(SURFACE).focus()
+	app.keyboard.down(" ")
+	app.mouse.down()
+	app.mouse.move(box["x"] + 300, box["y"] + 200, steps=4)
+	app.mouse.up()
+	app.wait_for_timeout(500)
+	assert realigns(app) == start + 2
+	assert app.evaluate("handwritingSpaceHeld")  # Space still held: still panning
+	app.keyboard.up(" ")
+	# scrolled while writing: not in the middle of the stroke, after it
+	app.mouse.move(box["x"] + 300, box["y"] + 300)
+	app.mouse.down()
+	app.mouse.move(box["x"] + 320, box["y"] + 300, steps=2)
+	app.evaluate("focusedPane.hw.scroll.scrollBy(0, -80)")  # (up: the view is at the bottom)
+	app.wait_for_timeout(500)
+	assert realigns(app) == start + 2
+	app.mouse.move(box["x"] + 360, box["y"] + 300, steps=2)
+	app.mouse.up()
+	app.wait_for_timeout(500)
+	assert realigns(app) == start + 3
+	assert len(strokes(app)) == 1
+	# the ink lands under the pointer on the new canvases
+	app.mouse.move(box["x"] + 400, box["y"] + 400)
+	app.mouse.down()
+	app.mouse.move(box["x"] + 440, box["y"] + 400, steps=3)
+	app.mouse.up()
+	at = app.evaluate("""(() => {
+		const hw = focusedPane.hw; const r = hw.surface.getBoundingClientRect();
+		const [page, st] = hw.doc.pages.flatMap(p => p.strokes.map(s => [p, s])).at(-1);
+		return [page.x + st.p[0][0] * page.scale + r.left, page.y + st.p[0][1] * page.scale + r.top];
+	})()""")
+	assert at == pytest.approx([box["x"] + 400, box["y"] + 400], abs=1.5)
+	# the focus stays on the canvas
+	assert app.evaluate("document.activeElement === focusedPane.hw.surface")
+
+
+
+# shapes
+def shapes(page):
+	return [s for s in strokes(page) if s["t"] == "shape"]
+
+
+def pick_shape(page, tool):
+	page.click("#tb-hw-shapes-btn")
+	page.click(f'#tb-hw-shapes [data-hw-tool="{tool}"]')
+
+
+def shape_drag(page, start, end, modifiers=()):
+	box = page.locator(SURFACE).bounding_box()
+	page.mouse.move(box["x"] + start[0], box["y"] + start[1])
+	for key in modifiers:
+		page.keyboard.down(key)
+	page.mouse.down()
+	page.mouse.move(box["x"] + end[0], box["y"] + end[1], steps=5)
+	page.mouse.up()
+	for key in modifiers:
+		page.keyboard.up(key)
+
+
+def test_rectangle_from_its_corner_square_with_shift_and_from_the_middle_with_ctrl(app):
+	new_handwriting(app)
+	pick_shape(app, "shape-rect")
+	assert app.evaluate("handwritingState.tool") == "shape-rect"
+	assert app.get_attribute("#tb-hw-shapes-btn", "aria-pressed") == "true"
+	assert not app.locator(".hw-shapes-menu").is_visible()  # picking closes the menu
+	shape_drag(app, (100, 100), (200, 160))
+	rect = shapes(app)[0]
+	assert rect["k"] == "rect"
+	assert rect["p"][0][:2] == pytest.approx([100, 100], abs=1)
+	assert rect["p"][1][:2] == pytest.approx([200, 160], abs=1)
+	# Shift: a square, the longer side
+	shape_drag(app, (300, 100), (400, 160), ["Shift"])
+	square = shapes(app)[1]
+	assert square["p"][1][0] - square["p"][0][0] == pytest.approx(square["p"][1][1] - square["p"][0][1], abs=1)
+	assert square["p"][1][0] - square["p"][0][0] == pytest.approx(100, abs=1)
+	# Ctrl: from the middle out
+	shape_drag(app, (200, 300), (250, 330), ["Control"])
+	centered = shapes(app)[2]
+	assert centered["p"][0][:2] == pytest.approx([150, 270], abs=1)
+	assert centered["p"][1][:2] == pytest.approx([250, 330], abs=1)
+	# both: a square around the middle
+	shape_drag(app, (400, 400), (430, 450), ["Shift", "Control"])
+	both = shapes(app)[3]
+	assert both["p"][0][:2] == pytest.approx([350, 350], abs=1)
+	assert both["p"][1][:2] == pytest.approx([450, 450], abs=1)
+	# a click alone draws nothing
+	shape_drag(app, (500, 500), (500, 500))
+	assert len(shapes(app)) == 4
+	# undo as any stroke
+	app.click("#tb-hw-undo")
+	assert len(shapes(app)) == 3
+
+
+def test_circle_rounded_rectangle_fill_and_border_colors(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	app.click("#tb-hw-shapes-btn")
+	app.fill("#tb-hw-shape-radius", "12")
+	app.click('#tb-hw-shape-border [data-shape-border="#d32f2f"]')
+	app.click('#tb-hw-shape-fill [data-shape-fill="#ffeb3b"]')
+	app.click('#tb-hw-shapes [data-hw-tool="shape-rect"]')
+	shape_drag(app, (100, 100), (200, 180))
+	rect = shapes(app)[0]
+	assert rect["r"] == 12 and rect["c"] == "#d32f2f" and rect["f"] == "#ffeb3b"
+	# saved with the document (autosave) with its own fields
+	stored = stored_strokes(app)[0]
+	assert stored["t"] == "shape" and stored["k"] == "rect" and stored["r"] == 12 and stored["f"] == "#ffeb3b"
+	# the fill is painted inside, the border on the edge
+	pixel = app.evaluate("""([x, y]) => { const hw = focusedPane.hw; const dpr = devicePixelRatio || 1;
+		return [...hw.base.getContext('2d').getImageData(Math.round((x - hw.view.x) * dpr), Math.round((y - hw.view.y) * dpr), 1, 1).data] }""", [150, 140])
+	assert pixel[0] > 200 and pixel[1] > 200 and pixel[2] < 120  # yellow
+	# a circle: Shift makes it round; no fill
+	app.click("#tb-hw-shapes-btn")
+	app.click('#tb-hw-shape-fill [data-shape-fill="none"]')
+	app.click('#tb-hw-shapes [data-hw-tool="shape-ellipse"]')
+	shape_drag(app, (300, 300), (380, 340), ["Shift"])
+	circle = shapes(app)[1]
+	assert circle["k"] == "ellipse" and "f" not in circle
+	assert circle["p"][1][0] - circle["p"][0][0] == pytest.approx(circle["p"][1][1] - circle["p"][0][1], abs=1)
+	# the main color menu sets the shapes' border too
+	app.click("#tb-hw-color .block-select-btn")
+	app.click('[data-hw-color="#2e7d32"]')
+	assert app.evaluate("handwritingState.colors.shape") == "#2e7d32"
+	# a typed radius that isn't a number is marked, not taken (the rectangle's setting: shown with it)
+	pick_shape(app, "shape-rect")
+	app.click("#tb-hw-shapes-btn")
+	app.fill("#tb-hw-shape-radius", "abc")
+	assert "invalid" in app.get_attribute("#tb-hw-shape-radius", "class")
+	assert app.evaluate("handwritingState.shape.radius") == 12
+
+
+def test_line_aligns_within_its_radius(app):
+	new_handwriting(app)
+	pick_shape(app, "shape-line")
+	app.click("#tb-hw-shapes-btn")
+	assert app.locator("#tb-hw-shape-align").is_checked()
+	assert app.locator('[data-shape-for="shape-line"]').is_visible()
+	assert not app.locator('[data-shape-for="shape-rect"]').is_visible()
+	assert not app.locator("#tb-hw-shape-fill-section").is_visible()  # nothing to fill
+	app.fill("#tb-hw-shape-snap", "10")
+	app.keyboard.press("Escape")
+	# 5° off horizontal: aligned
+	shape_drag(app, (100, 100), (300, 117))
+	line = shapes(app)[0]
+	assert line["p"][1][1] == pytest.approx(100, abs=0.2)
+	# 20° off: within no 45° step's 10°, left as drawn
+	shape_drag(app, (100, 200), (300, 273))
+	line = shapes(app)[1]
+	assert line["p"][1][1] == pytest.approx(273, abs=1)
+	# near the diagonal: on it
+	shape_drag(app, (100, 300), (200, 395))
+	line = shapes(app)[2]
+	assert line["p"][1][0] - line["p"][0][0] == pytest.approx(line["p"][1][1] - line["p"][0][1], abs=0.5)
+	# Align off: as drawn
+	app.click("#tb-hw-shapes-btn")
+	app.uncheck("#tb-hw-shape-align")
+	assert app.locator("#tb-hw-shape-snap").is_disabled()
+	app.keyboard.press("Escape")
+	shape_drag(app, (100, 400), (300, 417))
+	assert shapes(app)[3]["p"][1][1] == pytest.approx(417, abs=1)
+
+
+def test_shapes_are_erased_selected_and_moved(app):
+	new_handwriting(app)
+	app.click("#tb-hw-shapes-btn")
+	app.click('#tb-hw-shape-fill [data-shape-fill="#ffeb3b"]')
+	app.click('#tb-hw-shapes [data-hw-tool="shape-rect"]')
+	shape_drag(app, (100, 100), (200, 200))
+	shape_drag(app, (300, 100), (400, 200))
+	# a filled shape is erased from inside it
+	app.click('#sub-bar [data-hw-tool="eraser"]')
+	app.mouse.click(app.locator(SURFACE).bounding_box()["x"] + 150, app.locator(SURFACE).bounding_box()["y"] + 150)
+	assert len(shapes(app)) == 1
+	# selected by its outline, moved as a whole
+	app.click('#sub-bar [data-hw-tool="select-rect"]')
+	drag(app, (280, 80), (420, 220))
+	assert selected_count(app) == 1
+	drag(app, (350, 150), (350, 250))
+	moved = shapes(app)[0]
+	assert moved["p"][0][:2] == pytest.approx([300, 200], abs=1)
+	assert moved["p"][1][:2] == pytest.approx([400, 300], abs=1)
+	# and the right-click circle has the shapes
+	app.keyboard.press("Escape")
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.click(box["x"] + 500, box["y"] + 400, button="right")
+	app.click('.hw-radial [data-hw-radial-tool="shape-ellipse"]')
+	assert app.evaluate("handwritingState.tool") == "shape-ellipse"
+
+
+# the Pan tool, and undo first in the toolbar (phones)
+def touch(page, kind, x, y, pointer_id=3):
+	page.evaluate("""([kind, x, y, id]) => {
+		const surface = document.querySelector('.editor-pane.focused .hw-surface');
+		surface.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch',
+			isPrimary: true, clientX: x, clientY: y, button: kind === 'pointermove' ? -1 : 0, buttons: kind === 'pointerup' ? 0 : 1 }));
+	}""", [kind, x, y, pointer_id])
+
+
+def test_pan_tool_moves_the_canvas_with_a_finger_pen_or_mouse(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	app.click('#sub-bar [data-hw-tool="pan"]')
+	assert app.evaluate("handwritingState.tool") == "pan"
+	assert "space-pan" in app.get_attribute(SURFACE, "class")  # the hand
+	# the mouse
+	view = app.evaluate("(() => { const r = focusedPane.hw.scroll.getBoundingClientRect(); return {x: r.left, y: r.top} })()")
+	app.mouse.move(view["x"] + 300, view["y"] + 400)
+	app.mouse.down()
+	app.mouse.move(view["x"] + 300, view["y"] + 250, steps=4)
+	app.mouse.up()
+	assert scrolled(app) == pytest.approx(150, abs=2)
+	# a finger (without any pen seen), as on a phone
+	touch(app, "pointerdown", view["x"] + 300, view["y"] + 400)
+	touch(app, "pointermove", view["x"] + 300, view["y"] + 300)
+	touch(app, "pointerup", view["x"] + 300, view["y"] + 300)
+	assert scrolled(app) == pytest.approx(250, abs=2)
+	assert strokes(app) == []
+	# a color: back to drawing with the last pen
+	app.click("#tb-hw-color .block-select-btn")
+	app.click('[data-hw-color="#d32f2f"]')
+	assert app.evaluate("handwritingState.tool") == "ballpen"
+	assert "space-pan" not in app.get_attribute(SURFACE, "class")
+	# in the right-click circle too
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.click(view["x"] + 300, view["y"] + 300, button="right")
+	app.click('.hw-radial [data-hw-radial-tool="pan"]')
+	assert app.evaluate("handwritingState.tool") == "pan"
+
+
+def test_undo_is_on_the_phones_first_toolbar_row(app):
+	new_handwriting(app)
+	app.set_viewport_size({"width": 390, "height": 844})
+	app.wait_for_timeout(200)
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	undo = app.locator("#tb-hw-undo").bounding_box()
+	first_tool = app.locator('#sub-bar [data-hw-tool="pencil"]').bounding_box()
+	assert undo["y"] <= first_tool["y"] + 2  # on the first row, before the tools
+	assert undo["width"] >= 30
+	app.click("#tb-hw-undo")
+	assert strokes(app) == []
