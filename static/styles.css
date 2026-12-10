@@ -302,7 +302,7 @@ body.app > .topbar:has(.menu-opened) {
 .toc-in-tree .side-menu-btn {
 	display: inline-block;
 }
-.toc-in-tree :is(#file-tree-new, #file-tree-new-folder, #file-tree-hide, #file-tree-pin) {
+.toc-in-tree :is(#file-tree-new, #file-tree-new-handwriting, #file-tree-new-folder, #file-tree-hide, #file-tree-pin) {
 	display: none;
 }
 /* the tree showing the table of contents: the documents' parts step aside */
@@ -317,7 +317,7 @@ body.app > .topbar:has(.menu-opened) {
 [data-tree-tab="toc"] .file-tree .toc-body {
 	display: block;
 }
-[data-tree-tab="toc"] .file-tree :is(#file-tree-search, #file-tree-list, #file-tree-new, #file-tree-new-folder) {
+[data-tree-tab="toc"] .file-tree :is(#file-tree-search, #file-tree-list, #file-tree-new, #file-tree-new-handwriting, #file-tree-new-folder) {
 	display: none;
 }
 .toc-list {
@@ -2754,3 +2754,449 @@ body.focus-mode .floating-headings-inner {
 body.focus-mode:not(.focus-editors) .editor-grid > .editor-pane.focused { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; }
 body.focus-mode:not(.focus-editors) .editor-resizer { display: none; }
 .dock-zones.editor-dragging { display: block; pointer-events: none; }
+
+/* handwriting documents (handwriting.js): the editor gives way to a canvas filling the pane, the canvas grows with
+   what was drawn; only its part in view is a <canvas> (.hw-canvas), moved along on scroll */
+.editor-pane.handwriting .pane-scroll,
+.editor-pane.handwriting :is(.container, .editor-column, .editor-card) {
+	display: flex;
+	flex-direction: column;
+}
+.editor-pane.handwriting :is(.container, .editor-column, .editor-card) {
+	flex: 1 0 auto;
+	width: auto;
+	min-width: 100%;
+	max-width: none;
+	margin: 0;
+}
+.editor-pane.handwriting .container {
+	padding: 0;
+}
+#editor-grid .editor-pane.handwriting .editor-card {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+}
+.editor-pane.handwriting .doc-title {
+	padding: .75rem 1rem 0;
+}
+.editor-pane.handwriting .editor,
+.editor-pane.handwriting :is(.line-numbers, .line-comments, .floating-headings) {
+	display: none !important;
+}
+.hw-surface {
+	position: relative;
+	flex: 1 0 auto;
+	min-height: 8rem;
+	overflow: hidden;
+	color: var(--ink);
+	background: var(--paper, var(--surface));
+	cursor: crosshair;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	outline: none;
+}
+.hw-surface.erasing {
+	cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='9.5' fill='rgba(255,255,255,.4)' stroke='%23777' stroke-width='1.5'/%3E%3C/svg%3E") 11 11, cell;
+}
+.hw-canvas {
+	position: absolute;
+	pointer-events: none;
+}
+
+/* the toolbar: the drawing tools for a handwriting document, the text ones for any other */
+body:not(.handwriting-focused) #sub-bar .handwriting-tool,
+body.handwriting-focused #sub-bar .text-tool {
+	display: none !important;
+}
+.hw-tools {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: .2rem;
+}
+.hw-tool-btn svg {
+	display: block;
+}
+#tb-hw-color .block-select-btn,
+#tb-hw-width .block-select-btn {
+	min-width: 3rem;
+}
+.hw-swatch-preview,
+.hw-swatch {
+	display: inline-block;
+	width: 1rem;
+	height: 1rem;
+	border-radius: 50%;
+	border: 1px solid var(--line-strong);
+	background: var(--swatch, var(--ink));
+}
+.hw-swatch-preview.ink,
+.hw-swatch.ink {
+	background: conic-gradient(var(--ink) 0 50%, var(--surface) 50% 100%) !important;
+}
+.hw-color-menu.menu-opened {
+	flex-direction: column;
+	gap: .5rem;
+	padding: .5rem;
+	min-width: 11rem;
+}
+.hw-swatches {
+	display: grid;
+	grid-template-columns: repeat(6, 1.6rem);
+	gap: .3rem;
+}
+.hw-color-menu .hw-swatch {
+	width: 1.6rem;
+	height: 1.6rem;
+	padding: 0;
+	cursor: pointer;
+}
+.hw-swatch.highlight,
+.hw-swatch-preview.highlight {
+	opacity: .7;
+}
+.hw-swatch[aria-selected="true"],
+.hw-swatch[aria-checked="true"] {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.hw-custom-color {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: .5rem;
+}
+.hw-custom-color input {
+	width: 2.5rem;
+	height: 1.6rem;
+	padding: 0;
+	border: 1px solid var(--line-strong);
+	background: none;
+}
+.hw-width-dot {
+	display: inline-block;
+	width: var(--dot);
+	height: var(--dot);
+	margin: 0 calc(.8rem - var(--dot) / 2) 0 calc(.2rem + (10px - var(--dot)) / 2);
+	border-radius: 50%;
+	background: currentColor;
+	vertical-align: middle;
+}
+@media (min-width: 1000px) {
+	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .hw-tools {
+		flex-direction: column;
+	}
+	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .toolbar-bar > .handwriting-tool.small-btn {
+		width: 100%;
+	}
+}
+/* a pen marks handwriting documents in the tree and on their tabs */
+.tree-document.handwriting-doc::before {
+	content: "✎";
+	font-style: normal;
+}
+.tab.handwriting-doc .tab-name::before {
+	content: "✎ ";
+	color: var(--muted);
+}
+
+/* pages: sheets of paper on the desk (the surface), the canvas over them draws the pattern and the strokes */
+.hw-surface.paged {
+	background: var(--surface-2);
+}
+.hw-page {
+	position: absolute;
+	background: var(--paper, var(--surface));
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 0 0 1px var(--line);
+}
+body:not(.handwriting-paged) #sub-bar .hw-page-tool {
+	display: none !important;
+}
+.hw-page-label {
+	align-self: center;
+	min-width: 3.2rem;
+	text-align: center;
+	white-space: nowrap;
+}
+/* the paper: the theme's half dark, half light */
+.hw-swatch.theme {
+	background: conic-gradient(var(--surface) 0 50%, var(--ink) 50% 100%) !important;
+}
+.hw-paper-menu.menu-opened {
+	flex-direction: column;
+	gap: .15rem;
+	padding: .5rem;
+	min-width: 13rem;
+}
+.hw-paper-menu > button[aria-checked="true"],
+.hw-chips > button[aria-checked="true"] {
+	font-weight: 700;
+}
+.hw-paper-menu > button[aria-checked="true"]::after {
+	content: "✓";
+	margin-left: auto;
+	padding-left: .5rem;
+}
+.hw-menu-title {
+	margin: .35rem 0 .1rem;
+}
+.hw-paper-swatches {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .3rem;
+}
+.hw-paper-swatches .hw-swatch {
+	width: 1.6rem;
+	height: 1.6rem;
+	padding: 0;
+	cursor: pointer;
+}
+.hw-paper-swatches .hw-custom-color {
+	flex-basis: 100%;
+}
+.hw-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .25rem;
+}
+.hw-chips > button {
+	flex: 1;
+	justify-content: center;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: .2rem .4rem;
+}
+.hw-chips > button[aria-checked="true"] {
+	border-color: var(--accent);
+}
+/* small samples of the backgrounds */
+.hw-pattern-preview {
+	display: inline-block;
+	flex: none;
+	width: 1.3rem;
+	height: 1.3rem;
+	margin-right: .45rem;
+	border: 1px solid var(--line-strong);
+	border-radius: 3px;
+	background-color: var(--surface);
+	vertical-align: middle;
+}
+.hw-pattern-preview[data-pattern="lines"] {
+	background-image: repeating-linear-gradient(to bottom, transparent 0 4px, rgba(70, 120, 200, .6) 4px 5px);
+}
+.hw-pattern-preview[data-pattern="grid"] {
+	background-image: linear-gradient(to right, rgba(60, 90, 140, .45) 1px, transparent 1px), linear-gradient(to bottom, rgba(60, 90, 140, .45) 1px, transparent 1px);
+	background-size: 4px 4px;
+}
+.hw-pattern-preview[data-pattern="dots"] {
+	background-image: radial-gradient(circle, rgba(0, 0, 0, .55) .7px, transparent 1px);
+	background-size: 4px 4px;
+}
+/* the new document's paper */
+.hw-new-paper .hw-field {
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	padding: .4rem .75rem .6rem;
+	margin: 0;
+}
+.hw-new-paper .hw-field:disabled {
+	opacity: .5;
+}
+.hw-new-paper .hw-field .row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .35rem 1rem;
+}
+.hw-pattern-choice {
+	align-items: center;
+}
+.hw-new-paper .hw-paper-swatches .hw-custom-color {
+	flex-basis: auto;
+	margin-left: .5rem;
+}
+.hw-new-actions {
+	display: flex;
+	gap: .5rem;
+	justify-content: flex-end;
+}
+/* the side bar's "Pages": a thumbnail of each page */
+.hw-page-row {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: .25rem;
+	padding: .4rem .3rem;
+	height: auto;
+}
+.hw-page-row .tree-label {
+	font-size: .8rem;
+}
+.hw-thumb {
+	display: block;
+	background: var(--paper, var(--surface));
+	box-shadow: 0 0 0 1px var(--line-strong);
+	border-radius: 2px;
+}
+.hw-page-row.active .hw-thumb {
+	box-shadow: 0 0 0 2px var(--accent);
+}
+.hw-page-row.dragging {
+	opacity: .4;
+}
+.hw-page-row.drop-before {
+	box-shadow: inset 0 2px 0 var(--accent);
+}
+.hw-page-row.drop-after {
+	box-shadow: inset 0 -2px 0 var(--accent);
+}
+.hw-add-page {
+	display: block;
+	margin: .4rem auto .8rem;
+}
+
+/* handwriting: Space held or the middle button pans (handwriting.js) */
+.hw-surface.space-pan {
+	cursor: grab;
+}
+.hw-surface.panning {
+	cursor: grabbing;
+}
+.hw-zoom {
+	min-width: 3.2rem;
+	justify-content: center;
+	font-variant-numeric: tabular-nums;
+}
+
+/* the right button's circle: tools inside, the tool's colors around them, the color in use in the middle */
+.hw-radial {
+	position: fixed;
+	z-index: 1000;
+	width: 216px;
+	height: 216px;
+	margin: -108px 0 0 -108px;
+	border-radius: 50%;
+	color: var(--ink);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+	animation: hw-radial-in .12s ease-out;
+}
+.hw-radial::before {
+	/* the inner ring of tools */
+	content: "";
+	position: absolute;
+	inset: 46px;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+	border: 1px solid var(--line);
+}
+@keyframes hw-radial-in {
+	from { transform: scale(.85); opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+	.hw-radial { animation: none }
+}
+.hw-radial-item,
+.hw-radial-center {
+	position: absolute;
+	transform: translate(-50%, -50%);
+	padding: 0;
+	cursor: pointer;
+}
+.hw-radial-tool {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 50%;
+	border: 1px solid transparent;
+	color: var(--ink);
+	background: transparent;
+}
+.hw-radial-tool:hover {
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.hw-radial-tool[aria-checked="true"] {
+	color: var(--accent-ink);
+	background: var(--accent);
+}
+.hw-radial-color.hw-swatch {
+	width: 28px;
+	height: 28px;
+}
+.hw-radial-color:hover {
+	transform: translate(-50%, -50%) scale(1.15);
+}
+.hw-radial-center.hw-swatch {
+	left: 50%;
+	top: 50%;
+	width: 22px;
+	height: 22px;
+}
+.hw-radial :focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* margins: their colors, "none" crossed out */
+.hw-swatch.hw-margin-swatch.none {
+	background: linear-gradient(to top right, transparent calc(50% - 1px), var(--muted) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)), var(--surface) !important;
+}
+.hw-margin-swatches {
+	margin-top: .35rem;
+}
+.hw-margin-swatches[hidden] {
+	display: none;
+}
+
+/* the new document's title */
+.hw-new-title {
+	display: flex;
+	flex-direction: column;
+	gap: .25rem;
+}
+.hw-new-error {
+	margin: 0;
+	color: var(--danger, #c0392b);
+}
+
+/* Settings > Handwriting: the pen's pressure */
+.hw-pressure {
+	display: flex;
+	flex-direction: column;
+	gap: .5rem;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: .5rem .75rem .75rem;
+	min-width: 0;
+}
+.hw-pressure-sliders {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) 7.5rem;
+	align-items: center;
+	gap: .35rem .6rem;
+}
+.hw-pressure-sliders output {
+	font-variant-numeric: tabular-nums;
+}
+.hw-pressure-pad {
+	width: 100%;
+	height: 96px;
+	border: 1px dashed var(--line-strong);
+	border-radius: 6px;
+	color: var(--ink);
+	background: var(--surface);
+	touch-action: none;
+	cursor: crosshair;
+}
+.hw-pressure:has(#setting-hw-pressure:not(:checked)) :is(.hw-pressure-sliders, .hw-pressure-pad) {
+	opacity: .5;
+}
+.hw-chips.hw-margin-chips {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+}

@@ -650,6 +650,7 @@ function treeFolderItem(folder, folders, byFolder, depth){
 	row.addEventListener("click", () => toggleFolder(folder));
 	row.addEventListener("contextmenu", (e) => openContextMenu(e, [
 		{ label: "New document in folder", action: () => createNewDocumentInFolder(folder) },
+		{ label: "New handwriting document in folder", action: () => createNewHandwritingDocument(folder) }, // handwriting.js
 		{ label: "New sub-folder", action: () => createFolder(folder), disabled: folderDepth(folder) >= maxFolderDepth },
 		{ label: "Rename folder", action: () => renameFolder(folder) },
 		{ swatches: folderColorSwatches(folder) },
@@ -677,6 +678,8 @@ function treeDocumentItem(name, label, depth){
 	li.setAttribute("role", "treeitem");
 	const row = treeRow("tree-document", label, depth);
 	row.dataset.name = name;
+	// a pen before a handwriting document's name (handwriting.js)
+	if ( storedDocumentMeta(name).type === "handwriting" ) { row.classList.add("handwriting-doc") }
 	const folder = folderOfDocument(name);
 	row.title = folder ? `${displayFolder(folder)} / ${name}` : name;
 	row.draggable = true;
@@ -978,13 +981,15 @@ function documentMenuItems(tab){
 	};
 	// a locked document (lockeddocs.js) has no text to act on until it is unlocked
 	const locked = tabIsLocked(tab);
+	// nor a handwriting one any text (handwriting.js)
+	const noText = locked || (typeof isHandwritingTab !== "undefined" && isHandwritingTab(tab ?? getActiveTab()));
 	return [
-		{ label: "Search in Document", action: run(() => openFind()), disabled: locked }, // search.js
-		{ label: "Insert or Append HTML", action: run(createInsertHtmlModal), disabled: locked },
-		{ label: "Insert or Append Markdown", action: run(createInsertMarkdownModal), disabled: locked },
-		{ label: "Copy as Markdown", action: run(() => { copyMarkdown(); createNotification("Copied as Markdown!", "info", notificationTimeoutShort) }), disabled: locked },
+		{ label: "Search in Document", action: run(() => openFind()), disabled: noText }, // search.js
+		{ label: "Insert or Append HTML", action: run(createInsertHtmlModal), disabled: noText },
+		{ label: "Insert or Append Markdown", action: run(createInsertMarkdownModal), disabled: noText },
+		{ label: "Copy as Markdown", action: run(() => { copyMarkdown(); createNotification("Copied as Markdown!", "info", notificationTimeoutShort) }), disabled: noText },
 		{ label: "Export", action: run(exportDocument), disabled: locked },
-		{ label: "Export as Markdown", action: run(exportMarkdown), disabled: locked },
+		{ label: "Export as Markdown", action: run(exportMarkdown), disabled: noText },
 		{ label: "Export as PDF", action: run(generatePDF), disabled: true },
 	];
 }
@@ -1004,12 +1009,14 @@ function paneOfTab(tab){
 	return panes.find(p => p.tabId === tab?.id);
 }
 
-function createTab(name, html=null, dirty=false){
+function createTab(name, html=null, dirty=false, meta=undefined){
 	// folder: where the document goes when it is first saved (or saved under a new name)
 	// savedName: the name the document is stored under, so a save under a new name renames it
 	// position: where the document was left (positions below)
 	const tab = { id: ++tabSeq, name, html, dirty, folder: name ? folderOfDocument(name) : "", savedName: name && documentExists(name) ? name : "" };
 	tab.position = tab.savedName ? readJsonSetting(docPositionsKey)[tab.savedName] || null : null;
+	// a new document of a kind (a handwriting one, handwriting.js) has it before its first save
+	if ( meta ) { tab.meta = meta }
 	const activeIndex = tabs.indexOf(getActiveTab());
 	activeIndex === -1 ? tabs.push(tab) : tabs.splice(activeIndex + 1, 0, tab);
 	return tab;
@@ -1049,9 +1056,9 @@ function openDocumentInTab(name){
 	return true;
 }
 
-function openNewTab(name="", html="", dirty=false){
+function openNewTab(name="", html="", dirty=false, meta=undefined){
 	if ( focusEditorsLocked() ) { return }
-	setPaneTab(focusedPane, createTab(name, html, dirty));
+	setPaneTab(focusedPane, createTab(name, html, dirty, meta));
 }
 
 function closeTab(id){
@@ -1705,7 +1712,7 @@ function renderTabs(){
 		const pane = paneOfTab(tab);
 		const label = tabLabel(tab);
 		const el = document.createElement("div");
-		el.className = "tab" + (isActive ? " active" : "") + (pane && !isActive ? " shown" : "") + (tab.dirty ? " dirty" : "");
+		el.className = "tab" + (isActive ? " active" : "") + (pane && !isActive ? " shown" : "") + (tab.dirty ? " dirty" : "") + (tabDocumentMeta(tab).type === "handwriting" ? " handwriting-doc" : "");
 		el.dataset.tabId = tab.id;
 		el.setAttribute("role", "tab");
 		el.setAttribute("aria-selected", String(isActive));
@@ -1946,13 +1953,20 @@ function loadPane(pane){
 		const stored = splitDocumentId(documentExists(tab.name) ? localStorage.getItem(docPrefix + tab.name) : "");
 		html = stored.html;
 		if ( stored.id ) { tab.docId = stored.id }
-		tab.meta = stored.meta;
+		// a document not saved yet keeps what its tab has (a handwriting one, handwriting.js)
+		tab.meta = documentExists(tab.name) ? stored.meta : (tab.meta ?? {});
 		html = openLockedContent(tab, html); // a password protected document (lockeddocs.js)
 	}
 	tab.html = null;
 	pane.editor.innerHTML = html;
 	renderPaneLock(pane, tab);
+	if ( typeof clearHandwriting !== "undefined" ) { clearHandwriting(pane) } // handwriting.js loads after this file
 	if ( tabIsLocked(tab) ) { return }
+	if ( typeof isHandwritingTab !== "undefined" && isHandwritingTab(tab) ) {
+		renderHandwriting(pane);
+		restorePanePosition(pane);
+		return;
+	}
 	moveListsOutOfItems(pane.editor);
 	moveHeadingsOutOfLines(pane.editor);
 	moveRulesOutOfLines(pane.editor);
@@ -2103,6 +2117,7 @@ function renderPanes(){
 		renderPaneTitle(pane, tab);
 	});
 	if ( typeof renderScripting !== "undefined" ) { renderScripting() } // scripting.js loads after this file
+	if ( typeof renderHandwritingToolbar !== "undefined" ) { renderHandwritingToolbar() } // handwriting.js loads after this file
 	if ( typeof scheduleFloatingHeadings !== "undefined" ) { scheduleFloatingHeadings() } // floatingheadings.js loads after this file
 }
 

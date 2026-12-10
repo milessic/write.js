@@ -158,6 +158,7 @@ function sideMenuItems(){
 	const icon = (id) => document.getElementById(id).innerHTML;
 	return [
 		{ label: "New document", icon: icon("file-tree-new"), action: createNewDocument },
+		{ label: "New handwriting document", icon: icon("file-tree-new-handwriting"), action: () => createNewHandwritingDocument() }, // handwriting.js
 		{ label: "New folder", icon: icon("file-tree-new-folder"), action: () => createFolder() },
 		// pinning only matters where the tree is a drawer (phones and tablets)
 		...(narrowScreen.matches ? [{ label: treePinned ? "Unpin documents" : "Pin documents open", icon: icon("file-tree-pin"), action: toggleTreePinned }] : []),
@@ -230,6 +231,13 @@ function saveTocFolds(tab, folds){
 
 function renderToc(){
 	if ( !tocShown() ) { return }
+	// a handwriting document with pages: the list shows its pages (handwriting.js)
+	if ( typeof renderHandwritingPages !== "undefined" && renderHandwritingPages() ) {
+		tocHeadings = [];
+		tocEditor = null;
+		tocSignature = null;
+		return;
+	}
 	const editor = document.getElementById("editor");
 	const levels = tocHeadingLevels();
 	const checklist = tocListsChecklist();
@@ -315,7 +323,8 @@ function renderToc(){
 }
 
 function markCurrentHeading(){
-	// the last heading at or above the top of the document's view
+	// the last heading at or above the top of the document's view; a handwriting document's page (handwriting.js)
+	if ( typeof markCurrentPage !== "undefined" && markCurrentPage() ) { return }
 	const scroller = tocEditor?.closest(".pane-scroll");
 	if ( !scroller ) { return }
 	const view = scroller.getBoundingClientRect();

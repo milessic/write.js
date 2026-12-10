@@ -1,0 +1,623 @@
+"""
+Handwriting documents (handwriting.js): {"type": "handwriting"} in the metadata, the strokes as JSON in one hidden div.
+The toolbar shows the drawing tools (pencil, ballpen, marker, highlighter, eraser, color, width, undo, redo) in place of
+the text ones; a pen's pressure is kept per point; the canvas fills the editor and grows with what was drawn.
+"""
+import json
+
+import pytest
+
+from tests.e2e.test_doc_title import app, stored, stored_meta  # noqa: F401
+
+pytest.importorskip("playwright")
+
+SURFACE = ".editor-pane.focused .hw-surface"
+
+
+def new_handwriting(page, name="sketch", size="pageless", orientation=None, pattern=None, margin=None):
+	# the paper is asked for every time
+	page.click("#hamburger-button")
+	page.click("#new-handwriting-btn")
+	page.check(f'.hw-new-paper input[name="hw-size"][value="{size}"]')
+	if orientation:
+		page.check(f'.hw-new-paper input[name="hw-orientation"][value="{orientation}"]')
+	if pattern:
+		page.check(f'.hw-new-paper input[name="hw-pattern"][value="{pattern}"]')
+	if margin:
+		page.check(f'.hw-new-paper input[name="hw-margin"][value="{margin}"]')
+	# the title: the document is created (saved) under it
+	page.fill("#hw-new-title", name)
+	page.click("#hw-new-create")
+	page.wait_for_selector(SURFACE)
+	page.wait_for_function("(name) => getActiveTab()?.savedName === name", arg=name)
+
+
+def strokes(page):
+	return page.evaluate("readStrokes(focusedPane.editor)")
+
+
+def stored_strokes(page, name="sketch"):
+	html = stored(page, name)
+	start = html.index('data-handwriting="') + len('data-handwriting="')
+	data = html[start:html.index('"', start)].replace("&quot;", '"').replace("&amp;", "&")
+	return json.loads(data)["strokes"]
+
+
+def mouse_stroke(page, points):
+	box = page.locator(SURFACE).bounding_box()
+	page.mouse.move(box["x"] + points[0][0], box["y"] + points[0][1])
+	page.mouse.down()
+	for x, y in points[1:]:
+		page.mouse.move(box["x"] + x, box["y"] + y, steps=4)
+	page.mouse.up()
+
+
+def pen_stroke(page, points, button_eraser=False):
+	# points: [x, y, pressure] in the surface
+	page.evaluate("""([points, eraser]) => {
+		const surface = document.querySelector('.editor-pane.focused .hw-surface');
+		const rect = surface.getBoundingClientRect();
+		const event = (type, [x, y, pressure]) => surface.dispatchEvent(new PointerEvent(type, {
+			bubbles: true, cancelable: true, pointerId: 7, pointerType: 'pen', isPrimary: true,
+			clientX: rect.left + x, clientY: rect.top + y, pressure, button: type === 'pointermove' ? -1 : 0,
+			buttons: type === 'pointerup' ? 0 : (eraser ? 32 : 1),
+		}));
+		event('pointerdown', points[0]);
+		points.slice(1).forEach(p => event('pointermove', p));
+		event('pointerup', points.at(-1));
+	}""", [points, button_eraser])
+
+
+def test_created_from_the_menu_with_its_own_toolbar(app):
+	new_handwriting(app)
+	assert stored_meta(app, "sketch")["type"] == "handwriting"
+	assert stored_strokes(app) == []
+	assert app.locator('[data-hw-tool="pencil"]').is_visible()
+	assert app.locator("#tb-hw-color").is_visible()
+	assert not app.locator("#tb-btn-bold").is_visible()
+	assert not app.locator("#tb-block-select").is_visible()
+	assert not app.locator(".editor-pane.focused .editor").is_visible()
+	# a text document gets the text tools back
+	app.evaluate("openDocumentInTab('plan')")
+	assert app.locator("#tb-btn-bold").is_visible()
+	assert not app.locator('[data-hw-tool="pencil"]').is_visible()
+	assert app.locator(".hw-surface").count() == 0
+	assert "plan text" in app.evaluate("document.getElementById('editor').innerHTML")
+	assert app.locator("#tabs .tab.handwriting-doc").count() == 1
+	assert app.locator('.tree-document.handwriting-doc[data-name="sketch"]').count() == 1
+
+
+def test_each_tool_with_its_color_width_and_pressure(app):
+	new_handwriting(app)
+	app.click('[data-hw-tool="ballpen"]')
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	app.click('[data-hw-tool="pencil"]')
+	pen_stroke(app, [[40, 100, 0.2], [80, 110, 0.6], [140, 120, 0.95]])
+	app.click('[data-hw-tool="marker"]')
+	app.click("#tb-hw-color .block-select-btn")
+	app.click('#tb-hw-swatches [data-hw-color="#d32f2f"]')
+	app.click("#tb-hw-width .block-select-btn")
+	app.click('[data-hw-width="L"]')
+	mouse_stroke(app, [(40, 160), (160, 170)])
+	app.click('[data-hw-tool="highlighter"]')
+	mouse_stroke(app, [(40, 200), (160, 200)])
+	drawn = strokes(app)
+	assert [s["t"] for s in drawn] == ["ballpen", "pencil", "marker", "highlighter"]
+	assert all(p[2] == 0.5 for p in drawn[0]["p"])
+	assert [p[2] for p in drawn[1]["p"]] == [0.2, 0.6, 0.95]
+	assert drawn[0]["c"] == "ink" and drawn[0]["w"] == 1
+	assert drawn[2]["c"] == "#d32f2f" and drawn[2]["w"] == 1.8
+	assert drawn[3]["c"] == "#ffeb3b"
+	# each tool keeps its own color and width, also after a reload
+	app.click("#save-btn")
+	app.reload()
+	app.wait_for_selector(SURFACE)
+	assert len(strokes(app)) == 4
+	app.click('[data-hw-tool="marker"]')
+	assert app.locator("#tb-hw-width-label").text_content() == "L"
+	app.click('[data-hw-tool="ballpen"]')
+	assert app.locator("#tb-hw-width-label").text_content() == "M"
+
+
+def test_eraser_undo_and_redo(app):
+	new_handwriting(app)
+	app.click('[data-hw-tool="ballpen"]')
+	mouse_stroke(app, [(40, 40), (200, 40)])
+	mouse_stroke(app, [(40, 120), (200, 120)])
+	app.click('[data-hw-tool="eraser"]')
+	mouse_stroke(app, [(100, 20), (100, 60)])
+	assert [s["p"][0][1] for s in strokes(app)] == [120]
+	app.click("#tb-hw-undo")
+	assert len(strokes(app)) == 2
+	app.click("#tb-hw-redo")
+	assert len(strokes(app)) == 1
+	app.locator(SURFACE).focus()
+	app.keyboard.press("Control+z")
+	assert len(strokes(app)) == 2
+	app.keyboard.press("Control+Shift+z")
+	assert len(strokes(app)) == 1
+	# a pen's eraser button erases with any tool
+	app.click('[data-hw-tool="pencil"]')
+	pen_stroke(app, [[100, 100, 0.5], [100, 140, 0.5]], button_eraser=True)
+	assert strokes(app) == []
+	app.click("#save-btn")
+	assert stored_strokes(app) == []
+
+
+def test_canvas_fills_the_editor_and_grows_with_the_drawing(app):
+	new_handwriting(app)
+	size = lambda: app.evaluate("""() => {
+		const s = document.querySelector('.editor-pane.focused .hw-surface');
+		const scroll = document.querySelector('.editor-pane.focused .pane-scroll');
+		return { w: s.offsetWidth, h: s.offsetHeight, sw: scroll.clientWidth, sh: scroll.clientHeight, scroll: scroll.scrollHeight };
+	}""")
+	empty = size()
+	assert empty["w"] >= empty["sw"] - 2 and empty["h"] >= empty["sh"] - 120
+	assert empty["scroll"] <= empty["sh"] + 1
+	# a stroke near the bottom: room to draw further down, but not to the right
+	mouse_stroke(app, [(60, empty["h"] - 20), (90, empty["h"] - 10)])
+	grown = size()
+	assert grown["h"] > empty["h"] + empty["sh"] / 3
+	assert grown["w"] == empty["w"]
+	assert grown["scroll"] > grown["sh"]
+	app.click("#tb-hw-undo")
+	assert size()["h"] == empty["h"]
+
+
+def test_strokes_far_away_are_drawn_when_scrolled_to(app):
+	new_handwriting(app)
+	app.evaluate("""() => {
+		const pane = focusedPane;
+		pane.hw.doc.pages[0].strokes.push(strokeBounds({ t: 'marker', c: '#000000', w: 1, p: [[50, 3000, .5], [300, 3000, .5]] }));
+		commitHandwriting(pane);
+		pane.el.querySelector('.pane-scroll').scrollTop = 2800;
+	}""")
+	app.wait_for_timeout(50)
+	inked = app.evaluate("""() => {
+		const hw = focusedPane.hw;
+		const data = hw.base.getContext('2d').getImageData(0, 0, hw.base.width, hw.base.height).data;
+		for ( let i = 3; i < data.length; i += 4 ) { if ( data[i] ) { return true } }
+		return false;
+	}""")
+	assert inked
+	assert app.evaluate("focusedPane.hw.view.y") > 2000
+
+
+def stored_data(page, name="sketch"):
+	html = stored(page, name)
+	start = html.index('data-handwriting="') + len('data-handwriting="')
+	return json.loads(html[start:html.index('"', start)].replace("&quot;", '"').replace("&amp;", "&"))
+
+
+def page_box(page, index):
+	return page.evaluate("""(i) => {
+		const hw = focusedPane.hw, s = hw.surface.getBoundingClientRect(), p = hw.doc.pages[i];
+		return { x: s.x + p.x, y: s.y + p.y, scale: p.scale };
+	}""", index)
+
+
+def open_pages(page):
+	page.evaluate("setTocSide('tree'); openTableOfContents()")
+	page.wait_for_selector("#file-tree .hw-page-row")
+
+
+def test_the_paper_is_asked_for_and_remembered(app):
+	new_handwriting(app, size="A5", orientation="landscape", pattern="grid")
+	data = stored_data(app)
+	assert data["paper"] == {"size": "A5", "orientation": "landscape", "pattern": "grid", "color": "theme", "margin": "none", "marginColor": "#e57373"}
+	assert len(data["pages"]) == 1 and "strokes" not in data
+	assert app.locator(".hw-page").count() == 1
+	# landscape A5: wider than high
+	box = app.locator(".hw-page").bounding_box()
+	assert box["width"] > box["height"]
+	# the next one starts from the last choice
+	app.click("#hamburger-button")
+	app.click("#new-handwriting-btn")
+	assert app.locator('.hw-new-paper input[name="hw-size"][value="A5"]').is_checked()
+	assert app.locator('.hw-new-paper input[name="hw-pattern"][value="grid"]').is_checked()
+	app.check('.hw-new-paper input[name="hw-size"][value="pageless"]')
+	assert app.locator("#hw-new-orientation input").first.is_disabled()
+	app.click("#hw-new-cancel")
+	assert app.locator(".modal-container").count() == 0
+
+
+def test_strokes_go_on_the_page_drawn_on_in_its_own_px(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	assert app.evaluate("focusedPane.hw.doc.pages.length") == 2
+	app.evaluate("goToPage(1)")
+	second = page_box(app, 1)
+	app.click('[data-hw-tool="ballpen"]')
+	start = (second["x"] + 50, second["y"] + 60)
+	app.mouse.move(*start)
+	app.mouse.down()
+	app.mouse.move(start[0] + 100, start[1], steps=4)
+	app.mouse.up()
+	app.click("#save-btn")
+	pages = stored_data(app)["pages"]
+	assert pages[0]["strokes"] == []
+	first_point = pages[1]["strokes"][0]["p"][0]
+	assert abs(first_point[0] - 50 / second["scale"]) < 1.5 and abs(first_point[1] - 60 / second["scale"]) < 1.5
+
+
+def test_pages_in_the_side_bar(app):
+	new_handwriting(app, size="A6")
+	open_pages(app)
+	assert app.locator("#toc-tab").text_content() == "Pages"
+	assert app.locator("#file-tree .hw-page-row").count() == 1
+	assert app.locator("#file-tree .hw-page-row .hw-thumb").count() == 1
+	app.click("#file-tree .hw-add-page")
+	app.click("#file-tree .hw-add-page")
+	assert app.locator("#file-tree .hw-page-row").count() == 3
+	ids = app.evaluate("focusedPane.hw.doc.pages.map(p => p.id)")
+	# a stroke on the first page, then cloned
+	first = page_box(app, 0)
+	app.evaluate("goToPage(0)")
+	first = page_box(app, 0)
+	app.mouse.move(first["x"] + 30, first["y"] + 30)
+	app.mouse.down()
+	app.mouse.move(first["x"] + 90, first["y"] + 40, steps=3)
+	app.mouse.up()
+	app.locator("#file-tree .hw-page-row").nth(0).click(button="right")
+	app.locator("#context-menu button", has_text="Clone page").click()
+	pages = app.evaluate("focusedPane.hw.doc.pages.map(p => ({id: p.id, n: p.strokes.length}))")
+	assert len(pages) == 4 and pages[1]["n"] == 1 and pages[1]["id"] not in ids
+	# moved down, deleted, and the deletion undone
+	app.locator("#file-tree .hw-page-row").nth(0).click(button="right")
+	app.locator("#context-menu button", has_text="Move down").click()
+	assert app.evaluate("focusedPane.hw.doc.pages[1].id") == ids[0]
+	app.locator("#file-tree .hw-page-row").nth(3).click(button="right")
+	app.locator("#context-menu button", has_text="Delete page").click()
+	assert app.locator("#file-tree .hw-page-row").count() == 3
+	app.click("#tb-hw-undo")
+	assert app.locator("#file-tree .hw-page-row").count() == 4
+	# dragged to the top
+	order = app.evaluate("focusedPane.hw.doc.pages.map(p => p.id)")
+	app.locator("#file-tree .hw-page-row").nth(2).drag_to(app.locator("#file-tree .hw-page-row").nth(0), target_position={"x": 20, "y": 5})
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.id)") == [order[2], order[0], order[1], order[3]]
+	app.click("#save-btn")
+	assert [p["id"] for p in stored_data(app)["pages"]] == [order[2], order[0], order[1], order[3]]
+	# a text document: its contents again
+	app.evaluate("openDocumentInTab('plan')")
+	app.wait_for_timeout(50)
+	assert app.locator("#toc-tab").text_content() == "Contents"
+	assert app.locator("#file-tree .hw-page-row").count() == 0
+
+
+def test_background_and_paper_color_from_the_toolbar(app):
+	new_handwriting(app, pattern="blank")
+	app.click("#tb-hw-paper .block-select-btn")
+	app.click('#tb-hw-paper [data-hw-pattern="dots"]')
+	# the menu stays open for the color
+	app.click('#tb-hw-paper [data-paper-color="#fff8c5"]')
+	app.click("#save-btn")
+	assert stored_data(app)["paper"]["pattern"] == "dots"
+	assert stored_data(app)["paper"]["color"] == "#fff8c5"
+	assert app.evaluate("getComputedStyle(focusedPane.hw.surface).backgroundColor") == "rgb(255, 248, 197)"
+	# the dots are drawn
+	assert app.evaluate("""() => {
+		const c = focusedPane.hw.base, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+		for ( let i = 3; i < d.length; i += 4 ) { if ( d[i] ) { return true } }
+		return false;
+	}""")
+	# the page size of a pageless document isn't offered
+	assert not app.locator("#tb-hw-paper .hw-paper-sizes").is_visible()
+	app.click("#tb-hw-undo")
+	app.click("#tb-hw-undo")
+	assert app.evaluate("focusedPane.hw.doc.paper.pattern") == "blank"
+
+
+def test_one_page_at_a_time(app):
+	app.evaluate("localStorage.setItem('__handwritingPageView__', 'single')")
+	new_handwriting(app, size="Letter")
+	app.click("#tb-hw-add-page")
+	app.click("#tb-hw-add-page")
+	assert app.locator(".hw-page").count() == 1
+	assert app.locator("#tb-hw-page-label").text_content() == "3 / 3"
+	app.click("#tb-hw-prev")
+	assert app.locator("#tb-hw-page-label").text_content() == "2 / 3"
+	assert app.locator(".hw-page").get_attribute("data-page-id") == app.evaluate("focusedPane.hw.doc.pages[1].id")
+	# and back to stacked from the settings
+	app.click("#hamburger-button")
+	app.click("#settings-btn")
+	app.check('input[name="setting-hw-page-view"][value="stacked"]')
+	assert app.locator(".hw-page").count() == 3
+
+
+# the title of a new document
+def open_new_dialog(page):
+	page.click("#hamburger-button")
+	page.click("#new-handwriting-btn")
+	page.wait_for_selector("#hw-new-title")
+
+
+def test_created_under_its_title_or_as_untitled_page(app):
+	open_new_dialog(app)
+	assert app.evaluate("document.activeElement.id") == "hw-new-title"
+	assert app.get_attribute("#hw-new-title", "placeholder") == "Untitled-Page(1)"
+	app.click("#hw-new-create")
+	app.wait_for_function("getActiveTab()?.savedName === 'Untitled-Page(1)'")
+	assert stored_meta(app, "Untitled-Page(1)")["type"] == "handwriting"
+	assert app.input_value("#doc-name") == "Untitled-Page(1)"
+	assert not app.evaluate("getActiveTab().dirty")
+	# the next one gets the next number
+	open_new_dialog(app)
+	app.click("#hw-new-create")
+	app.wait_for_function("getActiveTab()?.savedName === 'Untitled-Page(2)'")
+	# a title taken by another document: asked again
+	open_new_dialog(app)
+	app.fill("#hw-new-title", "plan")
+	app.click("#hw-new-create")
+	assert app.locator("#hw-new-error").is_visible()
+	assert "plan" in app.text_content("#hw-new-error")
+	app.fill("#hw-new-title", "  Notes  ")
+	assert not app.locator("#hw-new-error").is_visible()
+	app.click("#hw-new-create")
+	app.wait_for_function("getActiveTab()?.savedName === 'Notes'")
+	assert stored(app, "plan").count("plan text") == 1
+
+
+def test_created_in_a_folder(app):
+	app.evaluate("""() => { const store = readFolders(); store.folders.push('Work'); writeFolders(store) }""")
+	app.evaluate("createNewHandwritingDocument('Work')")
+	app.fill("#hw-new-title", "board")
+	app.click("#hw-new-create")
+	app.wait_for_function("getActiveTab()?.savedName === 'board'")
+	assert app.evaluate("folderOfDocument('board')") == "Work"
+
+
+# autosave
+def test_autosave_keeps_every_change(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	assert len(stored_strokes(app)) == 1
+	assert not app.evaluate("getActiveTab().dirty")
+	# undo and redo are saved too
+	app.click("#tb-hw-undo")
+	assert stored_strokes(app) == []
+	app.click("#tb-hw-redo")
+	assert len(stored_strokes(app)) == 1
+	# the eraser
+	app.click('[data-hw-tool="eraser"]')
+	mouse_stroke(app, [(30, 50), (130, 50)])
+	assert stored_strokes(app) == []
+	app.click('[data-hw-tool="ballpen"]')
+	# after another document was in the pane and back
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	mouse_stroke(app, [(50, 90), (140, 110)])
+	assert len(stored_strokes(app)) == 1
+	# the paper
+	app.click("#tb-hw-paper .block-select-btn")
+	app.click('[data-hw-pattern="grid"]')
+	assert stored_data(app)["paper"]["pattern"] == "grid"
+
+
+def test_autosave_in_a_pane_not_focused(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	app.evaluate("splitEditor()")
+	app.evaluate("openDocumentInTab('plan')")
+	pane = app.locator(".editor-pane:not(.focused) .hw-surface")
+	box = pane.bounding_box()
+	app.mouse.move(box["x"] + 30, box["y"] + 30)
+	app.mouse.down()
+	app.mouse.move(box["x"] + 90, box["y"] + 60, steps=4)
+	app.mouse.up()
+	assert len(stored_strokes(app)) == 1
+	assert app.evaluate("getActiveTab().name") == "sketch"
+
+
+# moving the canvas: Space held, or the middle button
+def scrolled(page):
+	return page.evaluate("focusedPane.hw.scroll.scrollTop")
+
+
+def test_space_drags_the_canvas_instead_of_drawing(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	box = app.locator(SURFACE).bounding_box()
+	app.locator(SURFACE).focus()
+	app.keyboard.down(" ")
+	assert "space-pan" in app.get_attribute(SURFACE, "class")
+	app.mouse.move(box["x"] + 200, box["y"] + 300)
+	app.mouse.down()
+	assert "panning" in app.get_attribute(SURFACE, "class")
+	app.mouse.move(box["x"] + 200, box["y"] + 100, steps=5)
+	app.mouse.up()
+	app.keyboard.up(" ")
+	assert scrolled(app) == pytest.approx(200, abs=2)
+	assert strokes(app) == []
+	assert "space-pan" not in app.get_attribute(SURFACE, "class")
+	# let go: it draws again
+	mouse_stroke(app, [(200, 300), (260, 320)])
+	assert len(strokes(app)) == 1
+
+
+def test_middle_button_drags_the_canvas(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 200, box["y"] + 300)
+	app.mouse.down(button="middle")
+	app.mouse.move(box["x"] + 200, box["y"] + 150, steps=5)
+	app.mouse.up(button="middle")
+	assert scrolled(app) == pytest.approx(150, abs=2)
+	assert strokes(app) == []
+
+
+# the right button's circle
+def test_right_button_opens_the_circle_of_tools_and_colors(app):
+	new_handwriting(app)
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.click(box["x"] + 200, box["y"] + 200, button="right")
+	radial = app.locator(".hw-radial")
+	assert radial.is_visible()
+	assert strokes(app) == []
+	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 5
+	assert app.locator('.hw-radial [data-hw-radial-tool="ballpen"]').get_attribute("aria-checked") == "true"
+	# around the click
+	rbox = radial.bounding_box()
+	assert rbox["x"] + rbox["width"] / 2 == pytest.approx(box["x"] + 200, abs=2)
+	# a tool: stays open with that tool's colors
+	app.click('.hw-radial [data-hw-radial-tool="highlighter"]')
+	assert radial.is_visible()
+	assert app.evaluate("handwritingState.tool") == "highlighter"
+	assert app.locator(".hw-radial [data-hw-radial-color]").count() == app.evaluate("handwritingHighlights.length")
+	# a color: picked, closed
+	app.click('.hw-radial [data-hw-radial-color="#69f0ae"]')
+	assert not radial.is_visible()
+	assert app.evaluate("handwritingState.colors.highlighter") == "#69f0ae"
+	# Escape, or a click elsewhere, closes it
+	app.mouse.click(box["x"] + 200, box["y"] + 200, button="right")
+	app.keyboard.press("Escape")
+	assert app.locator(".hw-radial").count() == 0
+	app.mouse.click(box["x"] + 200, box["y"] + 200, button="right")
+	app.mouse.click(box["x"] + 20, box["y"] + 20)
+	assert app.locator(".hw-radial").count() == 0
+
+
+# zoom: the wheel (Settings > Handwriting), Ctrl + the wheel, the toolbar's %
+def zoom(page):
+	return page.evaluate("focusedPane.hw.zoom")
+
+
+def test_wheel_scrolls_or_zooms_as_set(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	app.evaluate("focusedPane.hw.scroll.scrollTop = 0")
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 200, box["y"] + 200)
+	# scroll (the default): the wheel scrolls, Ctrl + the wheel zooms
+	app.mouse.wheel(0, 200)
+	app.wait_for_function("focusedPane.hw.scroll.scrollTop > 0")
+	assert zoom(app) == 1
+	app.keyboard.down("Control")
+	app.mouse.wheel(0, -200)
+	app.keyboard.up("Control")
+	app.wait_for_function("focusedPane.hw.zoom > 1")
+	assert app.text_content("#tb-hw-zoom") == f"{round(zoom(app) * 100)}%"
+	app.click("#tb-hw-zoom")
+	assert zoom(app) == 1
+	assert app.text_content("#tb-hw-zoom") == "100%"
+	# zoom: the wheel zooms
+	app.evaluate("createSettingsModal()")
+	app.check('input[name="setting-hw-wheel"][value="zoom"]')
+	app.evaluate("closeAllModals()")
+	assert app.evaluate("handwritingWheelMode()") == "zoom"
+	# the point under the pointer stays there
+	under = "() => { const hw = focusedPane.hw; const at = surfacePoint(focusedPane, {clientX: %f, clientY: %f}); const page = hw.doc.pages[0]; return (at[1] - page.y) / page.scale }" % (box["x"] + 200, box["y"] + 200)
+	before = app.evaluate(under)
+	app.mouse.move(box["x"] + 200, box["y"] + 200)
+	app.mouse.wheel(0, 200)
+	app.wait_for_function("focusedPane.hw.zoom < 1")
+	# (narrower than the editor, the page is centered: only up and down can stay)
+	assert app.evaluate(under) == pytest.approx(before, abs=3)
+
+
+def test_drawn_in_the_page_px_when_zoomed(app):
+	new_handwriting(app)
+	app.evaluate("zoomHandwriting(focusedPane, 2, 0, 0)")
+	app.evaluate("focusedPane.hw.scroll.scrollTo(0, 0)")
+	mouse_stroke(app, [(100, 100), (200, 100)])
+	p = strokes(app)[0]["p"]
+	assert p[0][:2] == pytest.approx([50, 50], abs=1)
+	assert p[-1][:2] == pytest.approx([100, 50], abs=1)
+	# kept by the tab when the pane shows it again
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	assert zoom(app) == 2
+
+
+# pressure calibration (Settings > Handwriting)
+def test_pressure_calibration(app):
+	new_handwriting(app)
+	app.evaluate("createSettingsModal()")
+	assert app.locator("#setting-hw-pressure").is_checked()
+	assert app.input_value("#setting-hw-pressure-strength") == "100"
+	app.evaluate("closeAllModals()")
+	pen_stroke(app, [[40, 40, 0.2], [90, 40, 0.9]])
+	assert [p[2] for p in strokes(app)[0]["p"]] == [0.2, 0.9]
+	# half the strength: half as far from the middle
+	app.evaluate("createSettingsModal()")
+	app.locator("#setting-hw-pressure-strength").fill("50")
+	assert app.text_content("#setting-hw-pressure-strength-value") == "50%"
+	app.evaluate("closeAllModals()")
+	pen_stroke(app, [[40, 80, 0.2], [90, 80, 0.9]])
+	assert [p[2] for p in strokes(app)[1]["p"]] == [0.35, 0.7]
+	# a light touch: less pressure reaches further
+	app.evaluate("setPressureSettings({strength: 100, sensitivity: 100})")
+	pen_stroke(app, [[40, 120, 0.25], [90, 120, 0.9]])
+	assert strokes(app)[2]["p"][0][2] == 0.5
+	# off: the middle width
+	app.evaluate("createSettingsModal()")
+	app.uncheck("#setting-hw-pressure")
+	assert app.locator("#setting-hw-pressure-strength").is_disabled()
+	app.evaluate("closeAllModals()")
+	pen_stroke(app, [[40, 160, 0.1], [90, 160, 1]])
+	assert [p[2] for p in strokes(app)[3]["p"]] == [0.5, 0.5]
+	# remembered on this device; reset
+	assert json.loads(app.evaluate("localStorage.getItem('__handwritingPressure__')"))["enabled"] is False
+	app.evaluate("createSettingsModal()")
+	app.click("#setting-hw-pressure-reset")
+	assert app.locator("#setting-hw-pressure").is_checked()
+	assert app.evaluate("handwritingPressure") == {"enabled": True, "strength": 100, "sensitivity": 0}
+	# what was drawn stays as it was
+	assert [p[2] for p in strokes(app)[1]["p"]] == [0.35, 0.7]
+
+
+# margins of a page document
+def margin_pixel(page, inside=False):
+	# the color of the base canvas on the left margin's line of the first page
+	return page.evaluate("""(inside) => {
+		const hw = focusedPane.hw;
+		const page = hw.doc.pages[0];
+		const x = page.x + pageMargin(hw.doc.paper) * page.scale - hw.view.x + (inside ? 8 : 0);
+		const y = page.y + 300 * page.scale - hw.view.y;
+		const dpr = window.devicePixelRatio || 1;
+		return [...hw.base.getContext('2d').getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data];
+	}""", inside)
+
+
+def live_paper(page):
+	return page.evaluate("readHandwriting(focusedPane.editor).paper")
+
+
+def test_margins_from_the_dialog_and_the_paper_menu(app):
+	new_handwriting(app, size="A4", margin="normal")
+	paper = stored_data(app)["paper"]
+	assert paper["margin"] == "normal"
+	assert paper["marginColor"] == "#e57373"
+	r, g, b, a = margin_pixel(app)
+	assert a > 0 and r > g and r > b  # the red margin line
+	# the Paper menu: another size, its color, none
+	app.click("#tb-hw-paper .block-select-btn")
+	assert app.locator('[data-hw-margin="normal"]').get_attribute("aria-checked") == "true"
+	app.click('[data-hw-margin="wide"]')
+	assert live_paper(app)["margin"] == "wide"
+	app.click('#tb-hw-paper [data-margin-color="#64b5f6"]')
+	assert live_paper(app)["marginColor"] == "#64b5f6"
+	r, g, b, a = margin_pixel(app)
+	assert b > r
+	app.click('[data-hw-margin="none"]')
+	assert not app.locator("#tb-hw-paper .hw-margin-swatches").is_visible()
+	assert live_paper(app)["margin"] == "none"
+	# undoable as any change of the paper; saved with the document
+	app.click("#tb-hw-undo")
+	assert live_paper(app)["margin"] == "wide"
+	app.click("#save-btn")
+	assert stored_data(app)["paper"]["marginColor"] == "#64b5f6"
+
+
+def test_margins_only_for_pages(app):
+	open_new_dialog(app)
+	app.check('.hw-new-paper input[name="hw-size"][value="pageless"]')
+	assert app.locator("#hw-new-margins input").first.is_disabled()
+	app.check('.hw-new-paper input[name="hw-size"][value="A5"]')
+	assert not app.locator("#hw-new-margins input").first.is_disabled()
+	app.click("#hw-new-cancel")

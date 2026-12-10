@@ -450,6 +450,7 @@ function createSettingsModal(){
 	<div class="stack">
 		${tocSettingsHtml()}
 	</div>
+	${typeof handwritingSettingsHtml !== "undefined" ? handwritingSettingsHtml() : ""}
 	<h3>Vi mode</h3>
 	<div class="stack">
 		<label class="check"><input id="setting-vi-mode" type="checkbox"${viModeEnabled() ? " checked" : ""}>Vi keybindings (like Neovim) <span class="muted small">(this device only)</span></label>
@@ -507,6 +508,7 @@ function createSettingsModal(){
 	if ( typeof initCloudSyncSettings !== "undefined" ) { initCloudSyncSettings() }
 	initLineNumbersSettings();
 	initTocSettings();
+	if ( typeof initHandwritingSettings !== "undefined" ) { initHandwritingSettings() } // handwriting.js
 	initHeadingFoldingSettings();
 	initListFoldingSettings();
 	initFoldStateSettings();
@@ -769,8 +771,8 @@ function focusEditor(e){
 	// a button over the editor (a comment icon, comments.js) keeps its own focus: focusing the editor would put
 	// the caret at its start and scroll there
 	if ( e?.target.closest?.("button") ) { return }
-	// so does the document's title (workspace.js)
-	if ( e?.target.closest?.(".doc-title") ) { return }
+	// so does the document's title (workspace.js), and a handwriting canvas (handwriting.js)
+	if ( e?.target.closest?.(".doc-title, .hw-surface") ) { return }
     document.getElementById('editor').focus({preventScroll: true});
 }
 

@@ -189,8 +189,9 @@ function handleFindShortcut(e){
 	if ( !mod || e.altKey || e.isComposing ) { return }
 	const key = e.key.toLowerCase();
 	if ( key === "f" && !e.shiftKey ) {
-		// a modal's text is left to the browser's own search
+		// a modal's text is left to the browser's own search, a handwriting document has none (handwriting.js)
 		if ( document.querySelector(".modal-container") ) { return }
+		if ( typeof handwritingFocused !== "undefined" && handwritingFocused() ) { e.preventDefault(); return }
 		e.preventDefault();
 		e.stopPropagation();
 		openFind();

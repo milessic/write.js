@@ -105,7 +105,7 @@ def test_as_a_tab_next_to_the_documents(toc):
 	# the tree's buttons and closing are in its little menu
 	assert not visible(toc, "#file-tree-new")
 	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New folder", "Close Table of Contents"]
+	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Close Table of Contents"]
 	toc.page.click("#context-menu >> text=Close Table of Contents")
 	assert not visible(toc, "#toc-tab")
 	assert visible(toc, "#file-tree-list")
@@ -117,7 +117,7 @@ def test_as_a_tab_next_to_the_documents(toc):
 def test_little_menu_closes_the_file_explorer_from_its_tab(toc):
 	toc.page.evaluate("setTocSide('tree'); showTreeTab('documents')")
 	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New folder", "Close File Explorer"]
+	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Close File Explorer"]
 	assert all(menu_icons(toc))
 	toc.page.click("#context-menu >> text=Close File Explorer")
 	assert not visible(toc, "#file-tree")
@@ -160,7 +160,7 @@ def test_little_menu_pins_the_drawer_on_phones(toc):
 	toc.page.evaluate("openTableOfContents()")
 	assert not visible(toc, "#file-tree-pin")
 	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New folder", "Pin documents open", "Close Table of Contents"]
+	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Pin documents open", "Close Table of Contents"]
 	toc.page.click("#context-menu >> text=Pin documents open")
 	assert toc.page.evaluate("document.body.classList.contains('tree-pinned')")
 	toc.page.click("#side-menu-btn")
