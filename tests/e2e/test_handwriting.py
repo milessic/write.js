@@ -300,8 +300,9 @@ def test_background_and_paper_color_from_the_toolbar(app):
 		for ( let i = 3; i < d.length; i += 4 ) { if ( d[i] ) { return true } }
 		return false;
 	}""")
-	# the page size of an Infinite document isn't offered
-	assert not app.locator("#tb-hw-paper .hw-paper-sizes").is_visible()
+	# an Infinite document: its size can change, orientation and margins are for pages of a size
+	assert app.locator('#tb-hw-paper [data-hw-size="infinite"]').get_attribute("aria-checked") == "true"
+	assert not app.locator("#tb-hw-paper .hw-sheet-options").is_visible()
 	app.click("#tb-hw-undo")
 	app.click("#tb-hw-undo")
 	assert app.evaluate("focusedPane.hw.doc.paper.pattern") == "blank"
@@ -591,6 +592,7 @@ def live_paper(page):
 
 def test_margins_from_the_dialog_and_the_paper_menu(app):
 	new_handwriting(app, size="A4", margin="normal")
+	app.evaluate("document.querySelectorAll('#notifications-container > *').forEach(n => n.remove())")
 	paper = stored_data(app)["paper"]
 	assert paper["margin"] == "normal"
 	assert paper["marginColor"] == "#e57373"
@@ -871,3 +873,48 @@ def test_ink_stays_under_the_pointer_after_scrolling_and_space_panning(app):
 		return [page.x + q[0] * page.scale + r.left, page.y + q[1] * page.scale + r.top];
 	}})()""")
 	assert at == pytest.approx([box["x"] + 300, box["y"] + 300], abs=1.5)
+
+
+# from a size to Infinite and back
+def test_size_changes_to_infinite_and_back(app):
+	new_handwriting(app, size="A4")
+	app.click("#tb-hw-add-page")
+	second = page_box(app, 1)  # the second page, scrolled to
+	app.mouse.move(second["x"] + 60, second["y"] + 60)
+	app.mouse.down()
+	app.mouse.move(second["x"] + 120, second["y"] + 80, steps=4)
+	app.mouse.up()
+	app.click("#tb-hw-paper .block-select-btn")
+	assert app.locator("#tb-hw-paper .hw-sheet-options").is_visible()
+	app.click('#tb-hw-paper [data-hw-size="infinite"]')
+	assert live_paper(app)["size"] == "infinite"
+	# the pages stay, the one in view is shown, the other one isn't
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.strokes.length)") == [0, 1]
+	assert app.evaluate("focusedPane.hw.doc.pages.map(p => p.shown)") == [False, True]
+	assert not app.locator("#tb-hw-paper .hw-sheet-options").is_visible()
+	# drawn far away on Infinite, then back to A6: kept, hidden, said so
+	app.keyboard.press("Escape")
+	app.evaluate("zoomHandwriting(focusedPane, 0.5, 0, 0)")
+	mouse_stroke(app, [(500, 500), (560, 520)])
+	app.click("#tb-hw-paper .block-select-btn")
+	app.click('#tb-hw-paper [data-hw-size="A6"]')
+	assert live_paper(app)["size"] == "A6"
+	assert app.evaluate("focusedPane.hw.doc.pages[1].strokes.length") == 2
+	assert "past the A6 page" in app.text_content("#notifications-container")
+	# undo goes back to Infinite
+	app.click("#tb-hw-undo")
+	assert live_paper(app)["size"] == "infinite"
+
+
+def test_pen_diagnostics_crosshair(app):
+	new_handwriting(app)
+	app.evaluate("createSettingsModal()")
+	app.check("#setting-hw-debug")
+	app.evaluate("closeAllModals()")
+	box = app.locator(SURFACE).bounding_box()
+	app.mouse.move(box["x"] + 150, box["y"] + 120)
+	info = app.evaluate("handwritingDiagnostics()")
+	assert info["at"] == pytest.approx([150, 120], abs=1)
+	assert info["surfaceScroll"] == [0, 0]
+	assert not info["viewStale"]
+	assert strokes(app) == []  # hovering draws nothing

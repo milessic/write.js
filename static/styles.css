@@ -3291,3 +3291,6 @@ body:not(.handwriting-paged) #sub-bar .hw-page-tool {
 	background: var(--danger, #c0392b);
 	box-shadow: 0 0 0 1.5px var(--surface);
 }
+.hw-sheet-options[hidden] {
+	display: none;
+}

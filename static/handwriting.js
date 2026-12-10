@@ -22,6 +22,7 @@ const handwritingPageViewKey = "__handwritingPageView__"; // "stacked" or "singl
 const handwritingPressureKey = "__handwritingPressure__"; // the pen's pressure calibration (this device only)
 const handwritingWheelKey = "__handwritingWheel__"; // the mouse wheel over a canvas: "scroll" or "zoom"
 const handwritingZoomRange = [0.25, 4];
+const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
 const handwritingTools = {
 	// base width (px at the M width), how the pressure changes it, the opacity, the caps
 	pencil:      { label: "Pencil",      width: 1.8, pressure: [0.45, 1.25], alpha: 0.8,  round: true },
@@ -654,6 +655,7 @@ function drawStrokes(ctx, strokes, ink){
 function drawLiveStroke(pane){
 	const hw = pane.hw;
 	const ctx = viewContext(hw.live, hw.view);
+	if ( hw.debugAt && handwritingDebugOn() ) { drawDebugCrosshair(ctx, hw) }
 	if ( hw.selecting || hw.selection ) { drawSelection(ctx, hw) }
 	if ( !hw.current || !hw.currentPage ) { return }
 	enterPage(ctx, hw, hw.currentPage);
@@ -979,6 +981,7 @@ function handwritingPointerDown(pane, e){
 function handwritingPointerMove(pane, e){
 	const hw = pane.hw;
 	if ( !hw ) { return }
+	if ( handwritingDebugOn() ) { noteHandwritingPointer(pane, e) }
 	if ( hw.dragPan?.pointerId === e.pointerId ) {
 		hw.scroll.scrollBy(hw.dragPan.x - e.clientX, hw.dragPan.y - e.clientY);
 		Object.assign(hw.dragPan, { x: e.clientX, y: e.clientY });
@@ -1034,6 +1037,8 @@ function handwritingPointerUp(pane, e, cancelled=false){
 	if ( hw.dragPan?.pointerId === e.pointerId ) {
 		hw.dragPan = null;
 		hw.surface.classList.remove("panning");
+		// the canvases go where the pan left the view now, not when (or if) the scroll's event comes
+		placeHandwritingCanvas(pane);
 		return;
 	}
 	if ( hw.touches.delete(e.pointerId) ) {
@@ -1267,6 +1272,62 @@ function drawSelection(ctx, hw){
 		ctx.strokeRect(box.x0 - pad, box.y0 - pad, box.x1 - box.x0 + 2 * pad, box.y1 - box.y0 + 2 * pad);
 		ctx.restore();
 	}
+}
+
+// diagnostics (Settings > Handwriting, this device only): a crosshair on the canvas where the app places the pen.
+// It follows the pen while the ink lands elsewhere: the browser paints the canvas out of place; the crosshair itself is
+// off: the pen's position is read wrong. handwritingDiagnostics() (the console) copies the numbers behind it
+function handwritingDebugOn(){
+	try { return localStorage.getItem(handwritingDebugKey) === "1" } catch ( err ) { return false }
+}
+
+function noteHandwritingPointer(pane, e){
+	const hw = pane.hw;
+	const surface = hw.surface.getBoundingClientRect();
+	const scroll = hw.scroll.getBoundingClientRect();
+	hw.debugAt = surfacePoint(pane, e);
+	hw.debugInfo = {
+		pointer: { type: e.pointerType, clientX: e.clientX, clientY: e.clientY, buttons: e.buttons, pressure: e.pressure },
+		at: hw.debugAt,
+		surfaceRect: { left: surface.left, top: surface.top, width: surface.width, height: surface.height },
+		surfaceScroll: [hw.surface.scrollLeft, hw.surface.scrollTop],
+		paneScroll: [hw.scroll.scrollLeft, hw.scroll.scrollTop],
+		scrollRect: { left: scroll.left, top: scroll.top },
+		view: { ...hw.view },
+		canvasStyle: { left: hw.live.style.left, top: hw.live.style.top, width: hw.live.style.width, height: hw.live.style.height },
+		canvasRect: (({ left, top, width, height }) => ({ left, top, width, height }))(hw.live.getBoundingClientRect()),
+		viewStale: handwritingViewStale(hw),
+		zoom: hw.zoom, dpr: window.devicePixelRatio,
+		visualViewport: window.visualViewport ? { scale: visualViewport.scale, offsetLeft: visualViewport.offsetLeft, offsetTop: visualViewport.offsetTop } : null,
+		spaceHeld: handwritingSpaceHeld, panning: Boolean(hw.dragPan),
+		userAgent: navigator.userAgent,
+	};
+	scheduleLiveStroke(pane);
+}
+
+function drawDebugCrosshair(ctx, hw){
+	const [x, y] = hw.debugAt;
+	ctx.save();
+	ctx.strokeStyle = "#e91e63";
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(x - 14, y);
+	ctx.lineTo(x + 14, y);
+	ctx.moveTo(x, y - 14);
+	ctx.lineTo(x, y + 14);
+	ctx.stroke();
+	ctx.beginPath();
+	ctx.arc(x, y, 5, 0, Math.PI * 2);
+	ctx.stroke();
+	ctx.restore();
+}
+
+function handwritingDiagnostics(){
+	// the numbers behind the crosshair, the last pointer's, copied for a bug report
+	const info = focusedPane?.hw?.debugInfo || { note: "Turn on Settings > Handwriting > Show where the pen lands, then move the pen over the canvas" };
+	const text = JSON.stringify(info, null, 2);
+	navigator.clipboard?.writeText(text).catch(() => {});
+	return info;
 }
 
 function scheduleLiveStroke(pane){
@@ -1606,12 +1667,24 @@ function changePaper(values, pane=focusedPane){
 	if ( !hw ) { return }
 	const before = { ...hw.doc.paper };
 	const after = normalizePaper({ ...before, ...values });
-	// Infinite stays Infinite, sheets stay sheets: the drawing would not fit
-	if ( isSheet(before) !== isSheet(after) ) { after.size = before.size }
 	if ( JSON.stringify(before) === JSON.stringify(after) ) { return }
 	if ( hw.selection ) { clearSelection(pane) }
+	// Infinite to a size or back: the page in view stays in view, from its top left
+	const switched = isSheet(before) !== isSheet(after);
+	if ( switched ) { hw.pageIndex = currentPageIndex(hw) }
 	hw.doc.paper = after;
 	recordHandwriting(pane, { paper: [before, after] });
+	if ( !switched ) { return }
+	if ( isSheet(after) ) {
+		goToPage(hw.pageIndex, pane);
+		// what was drawn past the page's edges is kept (Infinite shows it again), only not shown
+		const size = pageSize(after);
+		const outside = hw.doc.pages.some(page => page.strokes.some(st => st.box.x1 > size.w || st.box.y1 > size.h || st.box.x0 < 0 || st.box.y0 < 0));
+		if ( outside ) { createNotification(`Some of the drawing is past the ${after.size} page's edges: it is kept, but hidden (Infinite or a bigger size shows it again)`, "info", notificationTimeoutLong) }
+	} else {
+		hw.scroll.scrollTop = 0;
+		hw.scroll.scrollLeft = 0;
+	}
 }
 
 // pages
@@ -1934,8 +2007,8 @@ function renderPaperMenu(hw){
 	for ( const option of menu.querySelectorAll("[data-paper-color]") ) {
 		option.setAttribute("aria-checked", String(option.dataset.paperColor === paper.color));
 	}
-	const sizes = menu.querySelector(".hw-paper-sizes");
-	sizes.hidden = !isSheet(paper);
+	// orientation and margins only for a page of a size
+	menu.querySelector(".hw-sheet-options").hidden = !isSheet(paper);
 	for ( const option of menu.querySelectorAll("[data-hw-size]") ) {
 		option.setAttribute("aria-checked", String(option.dataset.hwSize === paper.size));
 	}
@@ -2018,6 +2091,9 @@ function setupHandwritingToolbar(){
 			<div class="hw-paper-sizes">
 				<div class="hw-menu-title muted small">Page size</div>
 				<div class="hw-chips">${Object.keys(handwritingPaperSizes).map(size => radio("data-hw-size", size, size)).join("")}</div>
+				<div class="hw-chips">${radio("data-hw-size", "infinite", "Infinite")}</div>
+			</div>
+			<div class="hw-sheet-options">
 				<div class="hw-chips">${radio("data-hw-orientation", "portrait", "Portrait")}${radio("data-hw-orientation", "landscape", "Landscape")}</div>
 				<div class="hw-menu-title muted small">Margins</div>
 				<div class="hw-chips hw-margin-chips">${Object.entries(handwritingMargins).map(([key, [label]]) => radio("data-hw-margin", key, label)).join("")}</div>
@@ -2070,6 +2146,8 @@ function handwritingSettingsHtml(){
 			<p class="muted small" id="setting-hw-pressure-reading">Draw on the pad with your pen to try it. The sample above it goes from a light touch (left) to pressing firmly (right).</p>
 			<button type="button" class="btn" id="setting-hw-pressure-reset">Reset calibration</button>
 		</fieldset>
+		<label class="check"><input id="setting-hw-debug" type="checkbox"${handwritingDebugOn() ? " checked" : ""}>Show where the pen lands <span class="muted small">(diagnostics, this device only)</span></label>
+		<p class="muted small">A crosshair follows the pen: if the ink lands away from it, report it with <code>handwritingDiagnostics()</code> from the console (it copies the numbers).</p>
 	</div>`;
 }
 
@@ -2081,6 +2159,10 @@ function sensitivityLabel(value){
 function initHandwritingSettings(){
 	document.querySelectorAll('input[name="setting-hw-page-view"]').forEach(input => input.addEventListener("change", (e) => setHandwritingPageView(e.target.value)));
 	document.querySelectorAll('input[name="setting-hw-wheel"]').forEach(input => input.addEventListener("change", (e) => setHandwritingWheelMode(e.target.value)));
+	document.getElementById("setting-hw-debug")?.addEventListener("change", (e) => {
+		try { e.target.checked ? localStorage.setItem(handwritingDebugKey, "1") : localStorage.removeItem(handwritingDebugKey) } catch ( err ) {}
+		panes.forEach(pane => { if ( pane.hw ) { pane.hw.debugAt = null; drawLiveStroke(pane) } });
+	});
 	const enabled = document.getElementById("setting-hw-pressure");
 	const strength = document.getElementById("setting-hw-pressure-strength");
 	const sensitivity = document.getElementById("setting-hw-pressure-sensitivity");
