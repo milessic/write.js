@@ -903,6 +903,7 @@ function applySpellcheckSetting(){
 }
 
 function getDocumentText(withHtml=true){
+	if ( typeof flushPendingHandwriting !== "undefined" ) { flushPendingHandwriting() } // workspace.js
 	return withHtml ? editorObject.innerHTML : editorObject.innerText;
 }
 

@@ -33,7 +33,13 @@ def new_handwriting(page, name="sketch", size="infinite", orientation=None, patt
 
 
 def strokes(page):
-	return page.evaluate("readStrokes(focusedPane.editor)")
+	# (the drawing is written into the editor a moment after the pen rests: now)
+	return page.evaluate("flushHandwriting(), readStrokes(focusedPane.editor)")
+
+
+def written(page):
+	# the drawing written into the editor and autosaved, as it is once the pen has rested
+	page.wait_for_function("panes.every(p => !p.hw?.unwritten && !p.hw?.autosaveDue)")
 
 
 def decoded(page, html):
@@ -190,6 +196,7 @@ def test_strokes_far_away_are_drawn_when_scrolled_to(app):
 
 
 def stored_data(page, name="sketch"):
+	written(page)
 	return decoded(page, stored(page, name))
 
 
@@ -591,7 +598,7 @@ def margin_pixel(page, inside=False):
 
 
 def live_paper(page):
-	return page.evaluate("readHandwriting(focusedPane.editor).paper")
+	return page.evaluate("flushHandwriting(), readHandwriting(focusedPane.editor).paper")
 
 
 def test_margins_from_the_dialog_and_the_paper_menu(app):
@@ -1428,3 +1435,91 @@ def test_undo_is_on_the_phones_first_toolbar_row(app):
 	assert undo["width"] >= 30
 	app.click("#tb-hw-undo")
 	assert strokes(app) == []
+
+
+# a journal written full: the memory stays bounded (WebKit kills a tab whose canvases add up to too much)
+def canvases(page):
+	return page.evaluate("handwritingMemoryStats()")
+
+
+def test_a_full_journal_keeps_its_canvases_bounded(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app, size="A4")
+	open_pages(app)
+	app.evaluate("generateHandwritingStress(12, 600)")
+	app.wait_for_function("document.querySelectorAll('#file-tree .hw-page-row').length === 13")
+	start = canvases(app)
+	assert start["strokes"] == 12 * 600
+	# every canvas made from now on, dropped or not: the pixels they hold
+	app.evaluate("""() => {
+		window.__made = [];
+		const create = document.createElement.bind(document);
+		document.createElement = (tag, ...rest) => {
+			const el = create(tag, ...rest);
+			if ( String(tag).toLowerCase() === 'canvas' ) { window.__made.push(el) }
+			return el;
+		};
+	}""")
+	held = "() => window.__made.reduce((sum, c) => sum + c.width * c.height, 0) / 1e6"
+	# scrolled through every page, a realign after each scroll (as WebKit does by itself)
+	for i in range(13):
+		app.evaluate("(i) => { goToPage(i); realignHandwriting(focusedPane) }", i)
+	# strokes written on the first page
+	app.evaluate("goToPage(0)")
+	first = page_box(app, 0)
+	surface = app.locator(SURFACE).bounding_box()
+	for i in range(20):
+		x, y = first["x"] - surface["x"] + 60 + i * 8, first["y"] - surface["y"] + 80
+		mouse_stroke(app, [(x, y), (x + 4, y + 15)])
+	written(app)
+	app.wait_for_function("!focusedPane.hw.thumbsDeferred")
+	app.wait_for_timeout(100)
+	end = canvases(app)
+	assert end["strokes"] == 12 * 600 + 20
+	assert len(stored_strokes(app)) == 12 * 600 + 20
+	# the view's two canvases (made anew by every realign) and the first page's thumbnail redrawn: the dropped ones
+	# hold no pixels, nothing piled up
+	assert end["canvases"] <= start["canvases"] + 2
+	assert end["canvasMegapixels"] <= start["canvasMegapixels"] * 1.1 + 0.1
+	assert app.evaluate(held) <= end["canvasMegapixels"] + 0.1
+
+
+def test_written_and_autosaved_once_the_pen_rests(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	# not on every stroke: a moment later
+	assert app.evaluate("focusedPane.hw.unwritten && focusedPane.hw.autosaveDue")
+	assert app.evaluate("getActiveTab().dirty")
+	written(app)
+	assert len(stored_strokes(app)) == 1
+	assert not app.evaluate("getActiveTab().dirty")
+	# saved by hand right after drawing: with the stroke just drawn
+	app.evaluate("autosaveEnabled = 0")
+	mouse_stroke(app, [(40, 90), (120, 110)])
+	app.click("#save-btn")
+	html = stored(app, "sketch")
+	assert len([s for p in decoded(app, html)["pages"] for s in p["strokes"]]) == 2
+	# another document opened in the pane right after drawing: the stroke is kept
+	mouse_stroke(app, [(40, 140), (120, 160)])
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	assert len(strokes(app)) == 3
+
+
+def test_a_stroke_is_drawn_without_redrawing_the_rest(app):
+	new_handwriting(app)
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	app.evaluate("""() => {
+		window.__fullDraws = 0;
+		const draw = drawHandwriting;
+		drawHandwriting = (pane) => { window.__fullDraws++; return draw(pane) };
+	}""")
+	mouse_stroke(app, [(40, 90), (120, 110)])
+	assert app.evaluate("window.__fullDraws") == 0
+	# the highlighter goes under the ink: drawn anew
+	app.click('[data-hw-tool="highlighter"]')
+	mouse_stroke(app, [(40, 140), (120, 140)])
+	assert app.evaluate("window.__fullDraws") >= 1
+	assert len(strokes(app)) == 3

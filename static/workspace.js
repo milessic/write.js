@@ -1097,10 +1097,17 @@ function closeOtherTabs(id){
 	tabs.filter(t => t.id !== id).forEach(t => closeTab(t.id));
 }
 
+function flushPendingHandwriting(){
+	// handwriting writes its drawing into the editor a moment after the pen rests (handwriting.js): now, for whatever
+	// reads the editors' HTML
+	if ( typeof flushHandwriting !== "undefined" ) { flushHandwriting() }
+}
+
 function unsavedDocumentHtml(name){
 	// the edits of a document that aren't saved to localStorage yet, or null
 	const tab = tabs.find(t => t.name === name && t.dirty);
 	if ( !tab ) { return null }
+	flushPendingHandwriting();
 	const pane = paneOfTab(tab);
 	return pane ? pane.editor.innerHTML : tab.html;
 }
@@ -1211,6 +1218,7 @@ function saveAllTabs(){
 	const unsaved = tabs.filter(t => t.dirty);
 	const untitled = unsaved.filter(t => !tabLabelName(t));
 	let saved = 0;
+	flushPendingHandwriting();
 	try {
 		for ( const tab of unsaved.filter(t => tabLabelName(t)) ) {
 			const name = tabLabelName(tab);
@@ -1408,6 +1416,7 @@ function documentMatchesSearch(name, query){
 function documentContentSize(name, id=null){
 	const tab = tabs.find(t => id ? t.docId === id : t.name === name);
 	const pane = tab && paneOfTab(tab);
+	if ( pane ) { flushPendingHandwriting() }
 	const html = pane ? pane.editor.innerHTML : tab?.html ?? splitDocumentId(docGet(tab?.savedName || name)).html;
 	return new Blob([html]).size;
 }
@@ -1930,6 +1939,7 @@ function addPane(after=focusedPane){
 function stashPane(pane){
 	// keep the editor's content only if it is unsaved; saved documents reload from localStorage
 	const tab = tabById(pane.tabId);
+	flushPendingHandwriting();
 	if ( tab ) { tab.html = tab.dirty ? pane.editor.innerHTML : null }
 	rememberPanePosition(pane);
 }

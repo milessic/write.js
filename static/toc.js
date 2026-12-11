@@ -267,6 +267,8 @@ function renderToc(){
 	});
 	for ( const list of document.querySelectorAll(".toc-list") ) {
 		const focusedIndex = [...list.children].findIndex((li) => li.contains(document.activeElement));
+		// a handwriting document's page thumbnails, given back now (handwriting.js)
+		if ( typeof releaseCanvas !== "undefined" ) { list.querySelectorAll("canvas.hw-thumb").forEach(releaseCanvas) }
 		list.replaceChildren(...headings.map((heading, i) => {
 			const li = document.createElement("li");
 			const row = document.createElement("button");

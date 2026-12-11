@@ -60,6 +60,7 @@ const handwritingPageGap = 24;
 const handwritingThumbWidth = 96;
 let handwritingPenSeen = false;
 let handwritingPagesSignature = null;
+let handwritingPagesStructure = null;
 let handwritingSpaceHeld = false; // Space down over a handwriting document: dragging pans
 let handwritingRadial = null; // the right button's circle of tools and colors
 // Safari (and every browser on iPad and iPhone, and WebKitGTK): after a scroll its <canvas> can stay painted a little
@@ -173,6 +174,16 @@ function encodePoints(points){
 	}).join(";");
 }
 
+function encodedPoints(stroke){
+	// kept on a finished stroke until it changes (strokeBounds gives it a new box): a save doesn't encode it again
+	if ( !stroke.box ) { return encodePoints(stroke.p) }
+	if ( stroke.encBox !== stroke.box ) {
+		stroke.enc = encodePoints(stroke.p);
+		stroke.encBox = stroke.box;
+	}
+	return stroke.enc;
+}
+
 function decodePoints(text){
 	let x = 0, y = 0, p = 0;
 	return text.split(";").map(point => {
@@ -252,9 +263,11 @@ function readHandwriting(editor){
 }
 
 function handwritingJson(doc){
-	const strokes = (list) => list.map(({ t, c, w, p, k, f, r }) => t === "shape"
-		? { t, k, c, w, p: encodePoints(p), ...(f ? { f } : {}), ...(r ? { r } : {}) }
-		: { t, c, w, p: encodePoints(p) });
+	const strokes = (list) => list.map((stroke) => {
+		const { t, c, w, k, f, r } = stroke;
+		const p = encodedPoints(stroke);
+		return t === "shape" ? { t, k, c, w, p, ...(f ? { f } : {}), ...(r ? { r } : {}) } : { t, c, w, p };
+	});
 	return JSON.stringify({ v: 4, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes) })) });
 }
 
@@ -560,7 +573,16 @@ function setHandwritingPageView(view){
 
 // the pane: a surface in place of the editor
 function clearHandwriting(pane){
-	pane.hw?.observer.disconnect();
+	const hw = pane.hw;
+	if ( hw ) {
+		// (not written now: the editor may already hold another document, loadPane; whatever keeps the drawing has
+		// called flushHandwriting, stashPane)
+		hw.observer.disconnect();
+		clearTimeout(hw.realignTimer);
+		clearTimeout(hw.writeTimer);
+		releaseCanvas(hw.base);
+		releaseCanvas(hw.live);
+	}
 	pane.hw = null;
 	pane.el.classList.remove("handwriting");
 	pane.el.querySelector(".hw-surface")?.remove();
@@ -615,6 +637,9 @@ function buildHandwritingSurface(pane, hw){
 	surface.append(pagesLayer, base, live);
 	const old = hw.surface;
 	old?.isConnected ? old.replaceWith(surface) : pane.editor.before(surface);
+	// (Safari keeps a dropped canvas's pixels for long: given back now, or a few scrolls' realigns pile up)
+	releaseCanvas(hw.base);
+	releaseCanvas(hw.live);
 	Object.assign(hw, { surface, pagesLayer, base, live });
 	surface.addEventListener("pointerdown", (e) => handwritingPointerDown(pane, e));
 	surface.addEventListener("pointermove", (e) => handwritingPointerMove(pane, e));
@@ -795,17 +820,50 @@ function placeHandwritingCanvas(pane){
 	const y1 = Math.min(rect.height, Math.ceil(scrollRect.top + hw.scroll.clientHeight - rect.top));
 	const view = { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
 	const dpr = window.devicePixelRatio || 1;
+	const width = Math.round(view.w * dpr);
+	const height = Math.round(view.h * dpr);
+	const same = hw.base.width === width && hw.base.height === height && hw.view.x === view.x && hw.view.y === view.y
+		&& hw.view.w === view.w && hw.view.h === view.h && hw.drawnDpr === dpr;
+	// a stroke just added, nothing else changed: only it is drawn, over what is there
+	const added = hw.added;
+	hw.added = null;
+	if ( same && added ) {
+		drawAddedStroke(pane, added);
+		drawLiveStroke(pane);
+		return;
+	}
 	for ( const canvas of [hw.base, hw.live] ) {
 		canvas.style.left = `${view.x}px`;
 		canvas.style.top = `${view.y}px`;
 		canvas.style.width = `${view.w}px`;
 		canvas.style.height = `${view.h}px`;
-		canvas.width = Math.round(view.w * dpr);
-		canvas.height = Math.round(view.h * dpr);
+		// (a new size reallocates the canvas's pixels: only when it changes, not on every scroll)
+		if ( canvas.width !== width ) { canvas.width = width }
+		if ( canvas.height !== height ) { canvas.height = height }
 	}
 	hw.view = view;
+	hw.drawnDpr = dpr;
 	drawHandwriting(pane);
 	drawLiveStroke(pane);
+}
+
+function releaseCanvas(canvas){
+	// its pixels given back now (WebKit holds on to a dropped canvas's memory until much later)
+	if ( !canvas ) { return }
+	canvas.width = 0;
+	canvas.height = 0;
+}
+
+function drawAddedStroke(pane, { stroke, page }){
+	// a stroke added on top of the drawing (the highlighter goes under the ink: drawn anew instead)
+	const hw = pane.hw;
+	if ( stroke.t === "highlighter" || !page.shown || !hw.doc.pages.includes(page) ) { return drawHandwriting(pane) }
+	const ctx = hw.base.getContext("2d");
+	const dpr = window.devicePixelRatio || 1;
+	ctx.setTransform(dpr, 0, 0, dpr, -hw.view.x * dpr, -hw.view.y * dpr);
+	enterPage(ctx, hw, page);
+	drawStroke(ctx, stroke, paperColors(hw).ink);
+	ctx.restore();
 }
 
 function viewContext(canvas, view){
@@ -1160,18 +1218,39 @@ function drawStroke(ctx, stroke, ink){
 
 function fillStrokeOutline(ctx, stroke, tool, fill, alpha, scale){
 	// the stroke's outline, with each point as wide as its pressure (times scale), filled once: its own overlaps don't darken
-	const points = stroke.p;
-	const radius = (p) => strokeRadius(stroke, p) * scale;
 	ctx.globalAlpha = alpha;
 	ctx.fillStyle = fill;
-	ctx.beginPath();
+	ctx.fill(strokeOutline(stroke, tool, scale));
+	ctx.globalAlpha = 1;
+}
+
+// outlines are kept while the view is drawn, not for the thumbnails (every page's strokes, drawn once)
+let handwritingKeepOutlines = true;
+
+function strokeOutline(stroke, tool, scale){
+	// the outline as a Path2D, kept on a finished stroke until it changes (strokeBounds gives it a new box): a redraw
+	// (a scroll, a zoom, an erase) only fills it again
+	if ( stroke.box && stroke.pathsBox === stroke.box ) {
+		const kept = stroke.paths.get(scale);
+		if ( kept ) { return kept }
+	} else if ( stroke.box && handwritingKeepOutlines ) {
+		stroke.paths = new Map();
+		stroke.pathsBox = stroke.box;
+	}
+	const path = buildStrokeOutline(stroke, tool, scale);
+	if ( stroke.box && handwritingKeepOutlines && stroke.pathsBox === stroke.box ) { stroke.paths.set(scale, path) }
+	return path;
+}
+
+function buildStrokeOutline(stroke, tool, scale){
+	const points = stroke.p;
+	const radius = (p) => strokeRadius(stroke, p) * scale;
+	const ctx = new Path2D();
 	if ( points.length === 1 ) {
 		const [x, y, p] = points[0];
 		const r = radius(p);
 		tool.round ? ctx.arc(x, y, r, 0, Math.PI * 2) : ctx.rect(x - r / 3, y - r, r * 2 / 3, r * 2);
-		ctx.fill();
-		ctx.globalAlpha = 1;
-		return;
+		return ctx;
 	}
 	const left = [];
 	const right = [];
@@ -1202,8 +1281,7 @@ function fillStrokeOutline(ctx, stroke, tool, fill, alpha, scale){
 		ctx.arc(points[0][0], points[0][1], radius(points[0][2]), angles[0] + Math.PI, angles[0], true);
 	}
 	ctx.closePath();
-	ctx.fill();
-	ctx.globalAlpha = 1;
+	return ctx;
 }
 
 function smoothThrough(ctx, line){
@@ -1836,9 +1914,51 @@ function drawDebugCrosshair(ctx, hw){
 	ctx.restore();
 }
 
+function handwritingMemoryStats(){
+	// the canvases alive in the page and their pixels (what WebKit counts against its canvas memory limit)
+	const canvases = [...document.querySelectorAll("canvas")];
+	const pixels = canvases.reduce((sum, c) => sum + c.width * c.height, 0);
+	const hw = focusedPane?.hw;
+	return {
+		canvases: canvases.length,
+		canvasMegapixels: Math.round(pixels / 1e4) / 100,
+		canvasMB: Math.round(pixels * 4 / 1e4) / 100,
+		pages: hw?.doc.pages.length ?? 0,
+		strokes: hw ? hw.doc.pages.reduce((sum, page) => sum + page.strokes.length, 0) : 0,
+		unwritten: Boolean(hw?.unwritten),
+	};
+}
+
+function generateHandwritingStress(pages=30, strokesPerPage=1500, pane=focusedPane){
+	// debug: fills the focused handwriting document with pages of scribbled "words", like a journal written full
+	const hw = pane?.hw;
+	if ( !hw ) { return null }
+	let seed = 42;
+	const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+	const size = pageSize(hw.doc.paper) || { w: 794, h: 1123 };
+	const perLine = Math.ceil(strokesPerPage / 30);
+	const made = [];
+	for ( let n = 0; n < pages; n++ ) {
+		const strokes = [];
+		for ( let i = 0; i < strokesPerPage; i++ ) {
+			const line = Math.floor(i / perLine);
+			const x0 = 60 + (i % perLine) * ((size.w - 120) / perLine);
+			const y0 = 70 + line * ((size.h - 140) / 30);
+			const points = [];
+			for ( let k = 0; k < 24; k++ ) {
+				points.push([round1(x0 + k * 0.9 + random() * 2), round1(y0 + Math.sin(k / 2 + random()) * 6), Math.round((0.4 + random() * 0.4) * 100) / 100]);
+			}
+			strokes.push(strokeBounds({ t: random() < 0.2 ? "pencil" : "ballpen", c: "ink", w: 1, p: simplifyPoints(points) }));
+		}
+		made.push({ id: newPageId(), name: "", strokes });
+	}
+	changePages(pane, list => list.push(...made));
+	return handwritingMemoryStats();
+}
+
 function handwritingDiagnostics(){
 	// the numbers behind the crosshair, the last pointer's, copied for a bug report
-	const info = focusedPane?.hw?.debugInfo || { note: "Turn on Settings > Handwriting > Show where the pen lands, then move the pen over the canvas" };
+	const info = { ...(focusedPane?.hw?.debugInfo || { note: "Turn on Settings > Handwriting > Show where the pen lands, then move the pen over the canvas" }), memory: handwritingMemoryStats() };
 	const text = JSON.stringify(info, null, 2);
 	navigator.clipboard?.writeText(text).catch(() => {});
 	return info;
@@ -1907,6 +2027,8 @@ function pointToSegment(p, a, b){
 function recordHandwriting(pane, change){
 	pane.hw.undo.push(change);
 	pane.hw.redo = [];
+	// a stroke added: drawn on its own over the rest (placeHandwritingCanvas)
+	if ( change.add ) { pane.hw.added = { stroke: change.add, page: change.page } }
 	commitHandwriting(pane);
 }
 
@@ -1963,18 +2085,57 @@ function redoHandwriting(pane=focusedPane){
 	return true;
 }
 
+// The drawing goes into data-handwriting (compressed, the whole document) and is autosaved once the pen has rested
+// (handwritingWriteDelay), not after every stroke: a journal of many pages would be encoded, compressed and stored
+// again and again while writing. Whatever reads the editor's HTML (saving, switching tabs, exporting, closing) calls
+// flushHandwriting first
+const handwritingWriteDelay = 800;
+
 function commitHandwriting(pane){
-	writeHandwriting(pane.editor, pane.hw.doc);
+	const hw = pane.hw;
+	hw.unwritten = true;
+	hw.autosaveDue = true;
+	hw.thumbsDeferred = true;
+	clearTimeout(hw.writeTimer);
+	hw.writeTimer = setTimeout(() => { if ( pane.hw === hw ) { flushHandwriting(pane, true) } }, handwritingWriteDelay);
 	layoutHandwriting(pane);
 	renderHandwritingToolbar();
-	if ( typeof scheduleToc !== "undefined" ) { scheduleToc() } // the pages' thumbnails (toc.js)
+	scheduleHandwritingThumbs();
 	const tab = tabById(pane.tabId);
 	if ( tab && !tab.dirty ) {
 		tab.dirty = true;
 		renderTabs();
 		renderPanes();
 	}
+}
+
+function flushHandwriting(pane=null, autosave=false){
+	// what was drawn written into data-handwriting now (every pane's without one); autosave: and autosaved
+	if ( !pane ) {
+		if ( typeof panes !== "undefined" ) { panes.forEach(p => flushHandwriting(p)) }
+		return;
+	}
+	const hw = pane.hw;
+	if ( !hw ) { return }
+	if ( hw.unwritten ) {
+		hw.unwritten = false;
+		writeHandwriting(pane.editor, hw.doc);
+	}
+	// (written early for a reader, the autosave still comes when the pen rests)
+	if ( !autosave || !hw.autosaveDue ) { return }
+	clearTimeout(hw.writeTimer);
+	hw.autosaveDue = false;
 	if ( pane === focusedPane ) { performAutoSave() } // script.js
+}
+
+// the pages' thumbnails (toc.js) once the pen rests a moment, not on every stroke
+let handwritingThumbTimer = 0;
+function scheduleHandwritingThumbs(){
+	clearTimeout(handwritingThumbTimer);
+	handwritingThumbTimer = setTimeout(() => {
+		panes.forEach(pane => { if ( pane.hw ) { pane.hw.thumbsDeferred = false } });
+		if ( typeof scheduleToc !== "undefined" ) { scheduleToc() }
+	}, 400);
 }
 
 function handwritingKeydown(pane, e){
@@ -2366,14 +2527,35 @@ function renderHandwritingPages(){
 	if ( !hw ) { handwritingPagesSignature = null; return false }
 	const paper = hw.doc.paper;
 	const colors = paperColors(hw);
-	const signature = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + (p.name || "") + ":" + p.strokes.length + ":" + thumbRevision(p)).join();
+	// the list itself (its pages, their names, the paper), then what is drawn on them
+	const structure = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + (p.name || "")).join();
+	const signature = structure + hw.doc.pages.map(p => p.strokes.length + ":" + thumbRevision(p)).join();
 	const lists = document.querySelectorAll("#file-tree .toc-list, #toc-panel .toc-list, #doc-window-toc .toc-list");
-	if ( signature === handwritingPagesSignature && [...lists].every(l => l.querySelector(".hw-page-row")) ) { markCurrentPage(); return true }
+	const shown = [...lists].every(l => l.querySelector(".hw-page-row"));
+	// the same, or only drawn on while the pen is still going (scheduleHandwritingThumbs brings the thumbnails up to
+	// date when it rests)
+	const drawnOnly = structure === handwritingPagesStructure && hw.thumbsDeferred;
+	if ( shown && (signature === handwritingPagesSignature || drawnOnly) ) { markCurrentPage(); return true }
 	handwritingPagesSignature = signature;
+	handwritingPagesStructure = structure;
 	const size = pageSize(paper);
+	// the thumbnails of pages that haven't changed are kept, a changed page's is drawn once for every list, the rest
+	// are given back (releaseCanvas)
+	const look = JSON.stringify(paper) + colors.ink + colors.background + (window.devicePixelRatio || 1);
+	const drawn = new Map();
 	for ( const list of lists ) {
 		const focused = [...list.children].findIndex(li => li.contains(document.activeElement));
-		list.replaceChildren(...hw.doc.pages.map((page, i) => pageRow(hw, page, i, size, colors)));
+		const kept = new Map([...list.querySelectorAll("canvas.hw-thumb")].map(c => [c.dataset.key, c]));
+		const thumb = (page) => {
+			const key = `${look}|${page.id}|${page.strokes.length}:${thumbRevision(page)}`;
+			let canvas = kept.get(key);
+			if ( canvas ) { kept.delete(key) } else { canvas = pageThumb(hw, page, size, colors, drawn.get(key)) }
+			canvas.dataset.key = key;
+			drawn.set(key, canvas);
+			return canvas;
+		};
+		list.replaceChildren(...hw.doc.pages.map((page, i) => pageRow(hw, page, i, thumb(page))));
+		kept.forEach(releaseCanvas);
 		const add = document.createElement("li");
 		const button = document.createElement("button");
 		button.className = "small-btn hw-add-page";
@@ -2403,14 +2585,9 @@ function infiniteThumbArea(page){
 	return w / h > 4 / 3 ? { w, h: w * 3 / 4 } : { w: h * 4 / 3, h };
 }
 
-function pageRow(hw, page, i, size, colors){
+function pageThumb(hw, page, size, colors, copyOf=null){
+	// a page's thumbnail; copyOf: the same one already drawn (for another list)
 	size ||= infiniteThumbArea(page);
-	const li = document.createElement("li");
-	const row = document.createElement("button");
-	row.className = "tree-row toc-row hw-page-row";
-	row.dataset.page = i;
-	row.title = page.name ? `${page.name} (page ${i + 1}); double-click to rename` : `Page ${i + 1}; double-click to rename`;
-	row.draggable = true;
 	const thumb = document.createElement("canvas");
 	thumb.className = "hw-thumb";
 	const dpr = window.devicePixelRatio || 1;
@@ -2421,12 +2598,27 @@ function pageRow(hw, page, i, size, colors){
 	thumb.style.height = `${Math.round(size.h * scale)}px`;
 	thumb.style.setProperty("--paper", colors.background);
 	const ctx = thumb.getContext("2d");
+	if ( copyOf ) {
+		ctx.drawImage(copyOf, 0, 0);
+		return thumb;
+	}
 	ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
 	ctx.fillStyle = colors.background;
 	ctx.fillRect(0, 0, size.w, size.h);
 	drawPattern(ctx, hw.doc.paper, { x: 0, y: 0, w: size.w, h: size.h }, colors, scale * 2);
 	drawMargins(ctx, hw.doc.paper, colors, scale * 2);
-	drawStrokes(ctx, page.strokes, colors.ink);
+	handwritingKeepOutlines = false;
+	try { drawStrokes(ctx, page.strokes, colors.ink) } finally { handwritingKeepOutlines = true }
+	return thumb;
+}
+
+function pageRow(hw, page, i, thumb){
+	const li = document.createElement("li");
+	const row = document.createElement("button");
+	row.className = "tree-row toc-row hw-page-row";
+	row.dataset.page = i;
+	row.title = page.name ? `${page.name} (page ${i + 1}); double-click to rename` : `Page ${i + 1}; double-click to rename`;
+	row.draggable = true;
 	const label = document.createElement("span");
 	label.className = "tree-label";
 	fillPageLabel(label, page, i);
@@ -3023,6 +3215,10 @@ const realignAllHandwriting = () => panes.forEach(pane => { if ( pane.hw ) { sch
 window.visualViewport?.addEventListener("resize", realignAllHandwriting);
 window.visualViewport?.addEventListener("scroll", realignAllHandwriting);
 window.addEventListener("scroll", realignAllHandwriting);
+// leaving the page (closed, reloaded, the app hidden): what was drawn last is written and autosaved now
+const flushAllHandwriting = () => panes.forEach(pane => flushHandwriting(pane, true));
+window.addEventListener("pagehide", flushAllHandwriting);
+document.addEventListener("visibilitychange", () => { if ( document.visibilityState === "hidden" ) { flushAllHandwriting() } });
 new MutationObserver(redrawAllHandwriting).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", redrawAllHandwriting);
 // handwriting documents already opened before this file loaded (restored tabs)
