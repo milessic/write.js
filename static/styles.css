@@ -3455,3 +3455,19 @@ body:not(.handwriting-focused) .hw-float-bar {
 		min-height: 2.5rem;
 	}
 }
+
+/* the selection's brush (handwriting.js): only with a selection that has pen strokes in it */
+body:not(.handwriting-has-selection) #sub-bar .hw-selection-tool,
+#sub-bar .hw-selection-tool[hidden] {
+	display: none !important;
+}
+#tb-hw-brush .hw-brush-icon {
+	display: inline-grid;
+	place-items: center;
+	font-size: .8rem;
+}
+#tb-hw-brush-menu [data-hw-brush] {
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+}

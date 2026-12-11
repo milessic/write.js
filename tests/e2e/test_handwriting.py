@@ -690,13 +690,18 @@ def test_rectangle_selection_moves_strokes(app):
 	assert selected_count(app) == 0
 	assert app.evaluate("handwritingState.tool") == "select-rect"
 	assert "has-selection" not in tool.get_attribute("class")
-	# a color while selecting: the last pen's, the selection stays
+	# a color while selecting: the selection's, the pen keeps its own, the selection stays
 	drag(app, (140, 80), (230, 130))
 	app.click("#tb-hw-color .block-select-btn")
 	app.click('[data-hw-color="#d32f2f"]')
 	assert selected_count(app) == 1
-	assert app.evaluate("handwritingState.colors.ballpen") == "#d32f2f"
+	assert app.evaluate("handwritingState.colors.ballpen") == "ink"
+	assert strokes(app)[0]["c"] == "#d32f2f"
+	assert strokes(app)[1]["c"] == "ink"
+	app.keyboard.press("Control+z")  # undone, and let go
 	assert strokes(app)[0]["c"] == "ink"
+	assert selected_count(app) == 0
+	drag(app, (140, 80), (230, 130))
 	# Delete removes them, undoable
 	app.keyboard.press("Delete")
 	assert len(strokes(app)) == 1
@@ -711,6 +716,67 @@ def test_rectangle_selection_moves_strokes(app):
 	drag(app, (140, 80), (230, 130))
 	app.click('#sub-bar [data-hw-tool="ballpen"]')
 	assert selected_count(app) == 0
+
+
+def test_selection_brush_color_and_width(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	brush = app.locator("#tb-hw-brush")
+	assert not brush.is_visible()  # only with a selection
+	mouse_stroke(app, [(50, 50), (100, 60)])
+	mouse_stroke(app, [(60, 80), (110, 90)])
+	mouse_stroke(app, [(300, 300), (350, 310)])
+	app.click('#sub-bar [data-hw-tool="select-rect"]')
+	drag(app, (30, 30), (130, 110))
+	assert selected_count(app) == 2
+	assert brush.is_visible()
+	# the brush: both selected strokes, the other one stays, the pen in use too
+	app.click("#tb-hw-brush .block-select-btn")
+	app.click('[data-hw-brush="marker"]')
+	assert [s["t"] for s in strokes(app)] == ["marker", "marker", "ballpen"]
+	assert app.locator('[data-hw-brush="marker"]').get_attribute("aria-selected") == "true"
+	assert app.evaluate("handwritingState.lastPen") == "ballpen"
+	# the width
+	app.click("#tb-hw-width .block-select-btn")
+	app.click('[data-hw-width="L"]')
+	assert [s.get("w", 1) for s in strokes(app)] == [1.8, 1.8, 1]
+	assert app.locator("#tb-hw-width-label").text_content() == "L"
+	assert app.evaluate("handwritingState.widths.ballpen") == "M"
+	# the custom color, dragged around: one undo step
+	app.evaluate("""() => {
+		const picker = document.getElementById('tb-hw-color-custom');
+		for ( const color of ['#111111', '#222222', '#333333'] ) {
+			picker.value = color;
+			picker.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+	}""")
+	assert [s["c"] for s in strokes(app)] == ["#333333", "#333333", "ink"]
+	assert stored_strokes(app)[0]["c"] == "#333333"  # autosaved
+	assert selected_count(app) == 2
+	# undo: the color, the width, the brush, one at a time
+	app.click("#tb-hw-undo")
+	assert [s["c"] for s in strokes(app)] == ["ink", "ink", "ink"]
+	app.click("#tb-hw-undo")
+	assert [s.get("w", 1) for s in strokes(app)] == [1, 1, 1]
+	app.click("#tb-hw-undo")
+	assert [s["t"] for s in strokes(app)] == ["ballpen", "ballpen", "ballpen"]
+	app.click("#tb-hw-redo")
+	assert [s["t"] for s in strokes(app)] == ["marker", "marker", "ballpen"]
+	# a shape in the selection: its border's color and width change, it stays a shape
+	app.evaluate("""() => {
+		const page = focusedPane.hw.doc.pages[0];
+		const [x, y] = page.strokes[0].p[0];
+		page.strokes.push(strokeBounds({ t: 'shape', k: 'rect', c: 'ink', w: 1, p: [[x - 10, y + 5], [x + 10, y + 15]] }));
+		commitHandwriting(focusedPane);
+	}""")
+	drag(app, (10, 10), (130, 110))
+	app.click("#tb-hw-brush .block-select-btn")
+	app.click('[data-hw-brush="pencil"]')
+	app.click("#tb-hw-color .block-select-btn")
+	app.click('[data-hw-color="#1e5bd8"]')
+	shape = strokes(app)[-1]
+	assert shape["t"] == "shape" and shape["c"] == "#1e5bd8"
+	assert strokes(app)[0]["t"] == "pencil"
 
 
 def test_lasso_selects_what_it_goes_around(app):

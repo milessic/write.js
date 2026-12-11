@@ -213,6 +213,11 @@
 					</div>
 				</div>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
+				<!-- with a selection: the selected strokes' pen (handwriting.js fills it from the tool buttons) -->
+				<div class="block-select handwriting-tool hw-selection-tool" id="tb-hw-brush">
+					<button class="small-btn block-select-btn" title="Brush of the selected strokes" aria-label="Brush of the selection" aria-haspopup="listbox" aria-expanded="false"><span class="hw-brush-icon" id="tb-hw-brush-icon" aria-hidden="true"></span><span class="block-select-caret" aria-hidden="true">▾</span></button>
+					<div class="menu block-select-menu" role="listbox" aria-label="Brush of the selection" id="tb-hw-brush-menu"></div>
+				</div>
 				<div class="block-select handwriting-tool" id="tb-hw-color">
 					<button class="small-btn block-select-btn" title="Color of the tool" aria-label="Color" aria-haspopup="listbox" aria-expanded="false"><span class="hw-swatch-preview" id="tb-hw-color-swatch" aria-hidden="true"></span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 					<div class="menu block-select-menu hw-color-menu" role="listbox" aria-label="Color">

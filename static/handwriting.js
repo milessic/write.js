@@ -526,9 +526,17 @@ function pickHandwritingTool(tool, pane=focusedPane){
 	setHandwritingTool(tool);
 }
 
-function setHandwritingColor(color){
-	// with the eraser the pen comes back; with a selection tool the last pen's color changes, the selection stays
+function selectionPane(){
+	// the pane whose selection the color, the width and the brush go to: the circle's, or the focused one
+	const pane = handwritingRadial?.pane || focusedPane;
+	return isSelectTool(handwritingState.tool) && pane?.hw?.selection ? pane : null;
+}
+
+function setHandwritingColor(color, merge=false){
+	// with a selection: its strokes' color (shapes: their border); with the eraser the pen comes back
 	if ( !validHandwritingColor(color) ) { return }
+	const pane = selectionPane();
+	if ( pane ) { return restyleSelection(pane, { c: color }, merge) }
 	if ( handwritingState.tool === "eraser" || handwritingState.tool === "pan" ) { handwritingState.tool = handwritingState.lastPen }
 	handwritingState.colors[penOfTool()] = color;
 	saveHandwritingState();
@@ -537,6 +545,8 @@ function setHandwritingColor(color){
 
 function setHandwritingWidth(width){
 	if ( !(width in handwritingWidths) ) { return }
+	const pane = selectionPane();
+	if ( pane ) { return restyleSelection(pane, { w: width }) }
 	if ( handwritingState.tool === "eraser" || handwritingState.tool === "pan" ) { handwritingState.tool = handwritingState.lastPen }
 	handwritingState.widths[penOfTool()] = width;
 	saveHandwritingState();
@@ -1680,6 +1690,61 @@ function deleteSelection(pane){
 	if ( removed.length ) { recordHandwriting(pane, { erase: removed }) }
 }
 
+function setSelectionBrush(tool, pane=selectionPane()){
+	if ( !(tool in handwritingTools) || !pane ) { return }
+	restyleSelection(pane, { t: tool });
+}
+
+function restyleSelection(pane, { t, c, w }, merge=false){
+	// the selected strokes' brush (pens only, not shapes), color or width; undoable as one step. merge: the custom
+	// color picker as it is dragged, one step with the change before it
+	const hw = pane.hw;
+	const selection = hw.selection;
+	const width = w ? handwritingWidths[w] : null;
+	const style = (stroke) => ({ t: stroke.t, c: stroke.c, w: stroke.w || 1 });
+	const last = hw.undo.at(-1);
+	const merging = merge && last?.picking && last.selection === selection;
+	const changes = [];
+	for ( const stroke of selection.strokes ) {
+		const before = style(stroke);
+		const after = { ...before };
+		if ( t && stroke.t !== "shape" ) { after.t = t }
+		if ( c ) { after.c = c }
+		if ( width ) { after.w = width }
+		if ( after.t === before.t && after.c === before.c && after.w === before.w ) { continue }
+		Object.assign(stroke, after);
+		strokeBounds(stroke);
+		const earlier = merging && last.restyle.find(r => r.stroke === stroke);
+		earlier ? (earlier.to = after) : changes.push({ stroke, from: before, to: after });
+	}
+	if ( !changes.length && !merging ) { return renderHandwritingRadial() }
+	selection.box = selectionBox(selection.strokes);
+	if ( merging ) {
+		last.restyle.push(...changes);
+		hw.redo = [];
+		commitHandwriting(pane);
+	} else {
+		recordHandwriting(pane, { restyle: changes, selection, picking: merge });
+	}
+	drawHandwriting(pane);
+	drawLiveStroke(pane);
+	renderHandwritingRadial();
+}
+
+function selectionStyle(selection){
+	// what the selected strokes share: their brush (pens), color and width key; null where they differ
+	const strokes = [...(selection?.strokes || [])];
+	const common = (values) => values.length && values.every(v => v === values[0]) ? values[0] : null;
+	const pens = strokes.filter(s => s.t !== "shape");
+	const w = common(strokes.map(s => s.w || 1));
+	return {
+		t: common(pens.map(s => s.t)),
+		c: common(strokes.map(s => s.c)),
+		w: Object.keys(handwritingWidths).find(key => handwritingWidths[key] === w) || null,
+		pens: pens.length,
+	};
+}
+
 function drawSelection(ctx, hw){
 	// the rectangle or the lasso being drawn, the selection's dashed box, the selected strokes while they move
 	const accent = getComputedStyle(hw.surface).getPropertyValue("--accent").trim() || "#1e5bd8";
@@ -1842,7 +1907,8 @@ function pointToSegment(p, a, b){
 	return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}}, {rename: {page, from, to}},
+// changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}},
+// {restyle: [{stroke, from: {t, c, w}, to: {t, c, w}}]}, {rename: {page, from, to}},
 // {pages: [before, after]} (pages added, deleted, cloned, moved) or {paper: [before, after]}
 function recordHandwriting(pane, change){
 	pane.hw.undo.push(change);
@@ -1875,6 +1941,9 @@ function applyHandwritingChange(hw, change, undo){
 	if ( change.move ) {
 		const { strokes, dx, dy } = change.move;
 		shiftStrokes(strokes, undo ? -dx : dx, undo ? -dy : dy);
+	}
+	if ( change.restyle ) {
+		for ( const { stroke, from, to } of change.restyle ) { strokeBounds(Object.assign(stroke, undo ? from : to)) }
 	}
 }
 
@@ -2075,10 +2144,12 @@ function renderHandwritingRadial(){
 	const radial = handwritingRadial?.el;
 	if ( !radial ) { return }
 	const tool = handwritingState.tool;
-	const penTool = penOfTool(tool);
-	const current = handwritingState.colors[penTool];
-	const width = handwritingState.widths[penTool];
 	const selected = Boolean(handwritingRadial.pane.hw?.selection);
+	// with a selection: its strokes' color and width (the colors of the pens, the highlighter's when all of them are one)
+	const shared = selected && isSelectTool(tool) ? selectionStyle(handwritingRadial.pane.hw.selection) : null;
+	const penTool = shared ? shared.t : penOfTool(tool);
+	const current = shared ? shared.c : handwritingState.colors[penTool];
+	const width = shared ? shared.w : handwritingState.widths[penTool];
 	const colors = penTool === "highlighter" ? handwritingHighlights : handwritingColors;
 	const ring = (items, radius) => items.map((item, i) => {
 		const angle = -Math.PI / 2 + i * 2 * Math.PI / items.length;
@@ -2139,7 +2210,7 @@ function renderHandwritingRadial(){
 	const center = document.createElement("button");
 	center.type = "button";
 	center.className = "hw-radial-center hw-swatch" + (current === "ink" ? " ink" : "");
-	if ( current !== "ink" ) { center.style.setProperty("--swatch", current) }
+	if ( current && current !== "ink" ) { center.style.setProperty("--swatch", current) }
 	center.title = "Close (Esc)";
 	center.setAttribute("aria-label", "Close");
 	center.addEventListener("click", () => closeHandwritingRadial(true));
@@ -2507,9 +2578,13 @@ function renderHandwritingToolbar(){
 		button.setAttribute("aria-pressed", String(active));
 		markSelectionClear(button, active && selected);
 	}
-	// the eraser has no color; a selection tool shows the last pen's
-	const penTool = tool === "eraser" || tool === "pan" ? null : penOfTool(tool);
-	const color = penTool ? handwritingState.colors[penTool] : null;
+	// the eraser has no color; a selection tool shows its selection's (or the last pen's)
+	const restyling = selected && isSelectTool(tool);
+	document.body.classList.toggle("handwriting-has-selection", restyling);
+	const shared = restyling ? selectionStyle(hw.selection) : null;
+	const penTool = restyling ? shared.t : tool === "eraser" || tool === "pan" ? null : penOfTool(tool);
+	const color = restyling ? shared.c : penTool ? handwritingState.colors[penTool] : null;
+	renderBrushMenu(shared);
 	const swatch = document.getElementById("tb-hw-color-swatch");
 	if ( swatch ) {
 		swatch.classList.toggle("ink", color === "ink");
@@ -2519,7 +2594,7 @@ function renderHandwritingToolbar(){
 	for ( const option of document.querySelectorAll("[data-hw-color]") ) {
 		option.setAttribute("aria-selected", String(option.dataset.hwColor === color));
 	}
-	const width = penTool ? handwritingState.widths[penTool] : null;
+	const width = restyling ? shared.w : penTool ? handwritingState.widths[penTool] : null;
 	const widthLabel = document.getElementById("tb-hw-width-label");
 	if ( widthLabel ) { widthLabel.textContent = width || "–" }
 	for ( const option of document.querySelectorAll("[data-hw-width]") ) {
@@ -2554,6 +2629,22 @@ function renderHandwritingToolbar(){
 		document.getElementById("tb-hw-page-label").title = !isSheet(hw.doc.paper) ? "Infinite pages: one at a time" : single ? "One page at a time (Settings > Handwriting)" : "Pages stacked (Settings > Handwriting)";
 	}
 	syncPagesLabels();
+}
+
+function renderBrushMenu(shared){
+	// with a selection: its pens' brush (none checked when they differ); hidden without pens in it
+	const select = document.getElementById("tb-hw-brush");
+	if ( !select ) { return }
+	select.hidden = !shared?.pens;
+	for ( const option of select.querySelectorAll("[data-hw-brush]") ) {
+		option.setAttribute("aria-selected", String(option.dataset.hwBrush === shared?.t));
+	}
+	const icon = document.getElementById("tb-hw-brush-icon");
+	const name = shared?.t || "mixed";
+	if ( icon && icon.dataset.brush !== name ) {
+		icon.innerHTML = shared?.t ? document.querySelector(`#sub-bar [data-hw-tool="${shared.t}"] svg`)?.outerHTML || "" : "<span>Mixed</span>";
+		icon.dataset.brush = name;
+	}
 }
 
 function renderShapesMenu(tool=handwritingState.tool){
@@ -2708,7 +2799,24 @@ function setupHandwritingToolbar(){
 	for ( const button of bar.querySelectorAll("[data-hw-tool]") ) {
 		button.addEventListener("click", () => pickHandwritingTool(button.dataset.hwTool));
 	}
-	document.getElementById("tb-hw-color-custom")?.addEventListener("input", (e) => setHandwritingColor(e.target.value));
+	// dragged around: one undo step for a selection's color
+	document.getElementById("tb-hw-color-custom")?.addEventListener("input", (e) => setHandwritingColor(e.target.value, true));
+	// the selection's brush: the pens' own icons
+	const brushMenu = document.getElementById("tb-hw-brush-menu");
+	if ( brushMenu && !brushMenu.children.length ) {
+		for ( const [tool, { label }] of Object.entries(handwritingTools) ) {
+			const option = document.createElement("button");
+			option.setAttribute("role", "option");
+			option.setAttribute("aria-selected", "false");
+			option.dataset.hwBrush = tool;
+			option.innerHTML = (bar.querySelector(`[data-hw-tool="${tool}"] svg`)?.outerHTML || "") + `<span>${label}</span>`;
+			option.addEventListener("click", () => {
+				setSelectionBrush(tool);
+				close(option.closest(".block-select"));
+			});
+			brushMenu.append(option);
+		}
+	}
 	for ( const option of bar.querySelectorAll("[data-hw-width]") ) {
 		option.addEventListener("click", () => {
 			setHandwritingWidth(option.dataset.hwWidth);
