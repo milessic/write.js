@@ -72,8 +72,8 @@ def test_cancel_and_escape_change_nothing(app):
 
 def test_several_documents_from_the_tree(app):
 	app.evaluate("""() => {
-		localStorage.setItem("__doc__a", withDocumentId("<div>a</div>", newDocumentId(), {owner: "x", showTitle: true}));
-		localStorage.setItem("__doc__b", withDocumentId("<div>b</div>", newDocumentId(), {owner: "y"}));
+		storageSet("__doc__a", withDocumentId("<div>a</div>", newDocumentId(), {owner: "x", showTitle: true}));
+		storageSet("__doc__b", withDocumentId("<div>b</div>", newDocumentId(), {owner: "y"}));
 		refreshFileTree(true);
 	}""")
 	row = lambda name: app.locator("#file-tree-list .tree-document", has_text=name).first

@@ -109,7 +109,7 @@ def test_document_id_links(app):
 
 
 def test_document_link_opens_it(app):
-	app.evaluate("localStorage.setItem('__doc__other', withDocumentId('<div>other</div>', newDocumentId()))")
+	app.evaluate("storageSet('__doc__other', withDocumentId('<div>other</div>', newDocumentId()))")
 	doc_id = app.evaluate("documentIdOf('other')")
 	body(app, f"[other]({doc_id})")
 	app.locator("#notifications-container a[data-doc-id]").click()

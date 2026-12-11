@@ -211,12 +211,6 @@ function simplifyPoints(points, tolerance=0.2, pressureTolerance=0.02){
 	return points.filter((_, i) => keep[i]);
 }
 
-function bytesToBase64(bytes){
-	let binary = "";
-	for ( let i = 0; i < bytes.length; i += 0x8000 ) { binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)) }
-	return btoa(binary);
-}
-
 function handwritingData(doc){
 	// what data-handwriting holds
 	const json = handwritingJson(doc);

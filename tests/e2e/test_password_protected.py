@@ -171,7 +171,7 @@ def test_metadata_of_a_locked_document_can_be_edited(app):
 
 
 def test_password_from_the_tree_of_a_closed_document(app):
-	app.evaluate("""() => { localStorage.setItem("__doc__other", "<div>other text</div>"); refreshFileTree(true) }""")
+	app.evaluate("""() => { storageSet("__doc__other", "<div>other text</div>"); refreshFileTree(true) }""")
 	app.locator('#file-tree-list .tree-document[data-name="other"]').click(button="right")
 	app.locator("#context-menu button", has_text="Document metadata").click()
 	app.locator(f'{WIDGET} [data-password="protect"]').click()

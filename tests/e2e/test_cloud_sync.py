@@ -58,14 +58,14 @@ def sync(page):
 def save(page, name, html):
 	# a document saved on this device, like autosave does
 	page.evaluate("""([name, html]) => {
-		localStorage.setItem(docPrefix + name, html);
+		storageSet(docPrefix + name, html);
 		ensureDocumentIds(false);
 		refreshFileTree();
 	}""", [name, html])
 
 
 def stored(page, name):
-	return page.evaluate("(name) => { const html = localStorage.getItem(docPrefix + name); return html === null ? null : splitDocumentId(html).html }", name)
+	return page.evaluate("(name) => { const html = storageGet(docPrefix + name); return html === null ? null : splitDocumentId(html).html }", name)
 
 
 @pytest.fixture(scope="module")
@@ -97,9 +97,9 @@ def test_change_goes_back(devices):
 def test_rename_keeps_the_document(devices):
 	a, b = devices
 	a.evaluate("""() => {
-		const html = localStorage.getItem(docPrefix + "shared");
-		localStorage.removeItem(docPrefix + "shared");
-		localStorage.setItem(docPrefix + "renamed", html);
+		const html = storageGet(docPrefix + "shared");
+		storageRemove(docPrefix + "shared");
+		storageSet(docPrefix + "renamed", html);
 	}""")
 	sync(a)
 	sync(b)
@@ -193,7 +193,7 @@ def test_delete_goes_to_the_other_device(devices):
 	a, b = devices
 	sync(b)
 	assert stored(b, "local only") == "<div>not synced yet</div>"
-	b.evaluate("""() => { localStorage.removeItem(docPrefix + "local only"); refreshFileTree() }""")
+	b.evaluate("""() => { storageRemove(docPrefix + "local only"); refreshFileTree() }""")
 	sync(b)
 	sync(a)
 	assert stored(a, "local only") is None

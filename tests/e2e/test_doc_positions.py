@@ -14,14 +14,14 @@ LONG = "".join(f"<div>line {i}</div>" for i in range(200))
 @pytest.fixture
 def docs(page):
 	page.evaluate("""(html) => {
-		localStorage.setItem("__doc__long", html);
-		localStorage.setItem("__doc__short", "<div>short</div>");
+		storageSet("__doc__long", html);
+		storageSet("__doc__short", "<div>short</div>");
 	}""", LONG)
 	yield page
 	page.evaluate("""() => {
 		for ( const name of ["long", "short"] ) { tabs.filter(t => t.name === name).forEach(t => { t.dirty = false; closeTab(t.id) }) }
-		localStorage.removeItem("__doc__long");
-		localStorage.removeItem("__doc__short");
+		storageRemove("__doc__long");
+		storageRemove("__doc__short");
 		openDocumentInTab("test");
 	}""")
 

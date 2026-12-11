@@ -11,9 +11,9 @@ pytest.importorskip("playwright")
 @pytest.fixture
 def vi(page):
 	page.evaluate("""() => {
-		localStorage.setItem("__doc__test", "<div>test</div>");
-		localStorage.setItem("__doc__other", "<div>xyz</div>");
-		localStorage.setItem("__doc__third", "<div>uvw</div>");
+		storageSet("__doc__test", "<div>test</div>");
+		storageSet("__doc__other", "<div>xyz</div>");
+		storageSet("__doc__third", "<div>uvw</div>");
 		refreshFileTree(true);
 	}""")
 	vi = Vi(page)
@@ -23,14 +23,14 @@ def vi(page):
 	# back to the one saved document the other tests start with
 	page.click("#editor")
 	vi.keys("Escape").command("qa!")
-	page.evaluate("""() => localStorage.setItem("__doc__test", "<div>test</div>")""")
+	page.evaluate("""() => storageSet("__doc__test", "<div>test</div>")""")
 	vi.command("e test")
 
 
 def stored(page, name):
 	return page.evaluate(f"""() => {{
 		const box = document.createElement("div");
-		box.innerHTML = localStorage.getItem("__doc__{name}");
+		box.innerHTML = storageGet("__doc__{name}");
 		return box.textContent;
 	}}""")
 

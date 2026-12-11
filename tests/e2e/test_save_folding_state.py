@@ -22,8 +22,8 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__notes", doc);
-		localStorage.setItem("__doc__other", "<h1>Other</h1><div>x</div>");
+		storageSet("__doc__notes", doc);
+		storageSet("__doc__other", "<h1>Other</h1><div>x</div>");
 		localStorage.setItem("__lastOpened__", "notes");
 		localStorage.setItem("__layout__", JSON.stringify({tocHidden: false, tocSide: "right"}));
 	}""", DOC)
@@ -74,7 +74,7 @@ def test_contents_folds_are_remembered(app):
 	reopen(app)
 	assert shown(app, 1) == ["Notes"]
 	# the document itself isn't folded
-	assert "data-collapsed" not in app.evaluate("localStorage.getItem('__doc__notes')")
+	assert "data-collapsed" not in app.evaluate("storageGet('__doc__notes')")
 
 
 def test_contents_folds_not_remembered_when_off(app):
@@ -101,7 +101,7 @@ def test_document_folds_not_saved_when_off(app):
 	app.keyboard.press("Control+End")
 	app.keyboard.type(" more")
 	app.click("#save-btn")
-	stored = app.evaluate("localStorage.getItem('__doc__notes')")
+	stored = app.evaluate("storageGet('__doc__notes')")
 	assert "more" in stored
 	assert "data-collapsed" not in stored and "fold-hidden" not in stored
 
@@ -111,9 +111,9 @@ def test_document_folds_saved_by_default(app):
 	app.evaluate("toggleHeadingFold(document.querySelector('#editor > h2'))")
 	assert not app.evaluate("getActiveTab().dirty")
 	assert "dirty" not in app.locator("#tabs .tab.active").get_attribute("class")
-	assert 'data-collapsed="true"' in app.evaluate("localStorage.getItem('__doc__notes')")
+	assert 'data-collapsed="true"' in app.evaluate("storageGet('__doc__notes')")
 	app.evaluate("toggleHeadingFold(document.querySelector('#editor > h2'))")
-	assert 'data-collapsed="true"' not in app.evaluate("localStorage.getItem('__doc__notes')")
+	assert 'data-collapsed="true"' not in app.evaluate("storageGet('__doc__notes')")
 
 
 def test_document_folds_of_an_unsaved_document_go_with_its_save(app):
@@ -123,10 +123,10 @@ def test_document_folds_of_an_unsaved_document_go_with_its_save(app):
 	assert app.evaluate("getActiveTab().dirty")
 	app.evaluate("toggleHeadingFold(document.querySelector('#editor > h2'))")
 	# the edit isn't stored by the fold
-	assert "more" not in app.evaluate("localStorage.getItem('__doc__notes')")
+	assert "more" not in app.evaluate("storageGet('__doc__notes')")
 	assert app.evaluate("getActiveTab().dirty")
 	app.click("#save-btn")
-	stored = app.evaluate("localStorage.getItem('__doc__notes')")
+	stored = app.evaluate("storageGet('__doc__notes')")
 	assert "more" in stored and 'data-collapsed="true"' in stored
 
 

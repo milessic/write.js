@@ -25,7 +25,7 @@ def app(browser, server):
 	page.evaluate("""(doc) => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__plan", doc);
+		storageSet("__doc__plan", doc);
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", DOC)
 	page.reload()

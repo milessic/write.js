@@ -24,8 +24,8 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__tasks", doc);
-		localStorage.setItem("__doc__other", "<div>other</div>");
+		storageSet("__doc__tasks", doc);
+		storageSet("__doc__other", "<div>other</div>");
 		localStorage.setItem("__lastOpened__", "tasks");
 	}""", DOC)
 	page.reload()
@@ -42,7 +42,7 @@ def collapsed_in_editor(page):
 def collapsed_stored(page, name):
 	return page.evaluate(f"""(name) => {{
 		const root = document.createElement("div");
-		root.innerHTML = localStorage.getItem("__doc__" + name);
+		root.innerHTML = storageGet("__doc__" + name);
 		return ({STATE})(root);
 	}}""", name)
 
@@ -71,7 +71,7 @@ def test_editor_head_menu_changes_its_editor(app):
 
 
 def test_tree_menu_changes_a_document_that_isnt_open(app):
-	app.evaluate("""() => localStorage.setItem("__doc__other", localStorage.getItem("__doc__tasks").replace(/^<div[^>]*data-id[^>]*><\\/div>/, ""))""")
+	app.evaluate("""() => storageSet("__doc__other", storageGet("__doc__tasks").replace(/^<div[^>]*data-id[^>]*><\\/div>/, ""))""")
 	app.evaluate("refreshFileTree(true)")
 	app.locator('#file-tree-list .tree-document[data-name="other"]').click(button="right")
 	app.locator("#context-menu button", has_text="Fold all completed checkboxes").click()
@@ -90,12 +90,12 @@ def test_nothing_to_change_says_so(app):
 def test_folds_not_saved_leave_documents_that_arent_open(app):
 	# Settings > Save folding state > Document off: folding only changes what is shown
 	app.evaluate("localStorage.setItem(saveDocumentFoldsKey, '0')")
-	app.evaluate("""() => localStorage.setItem("__doc__other", localStorage.getItem("__doc__tasks").replace(/^<div[^>]*data-id[^>]*><\\/div>/, ""))""")
-	before = app.evaluate("localStorage.getItem('__doc__other')")
+	app.evaluate("""() => storageSet("__doc__other", storageGet("__doc__tasks").replace(/^<div[^>]*data-id[^>]*><\\/div>/, ""))""")
+	before = app.evaluate("storageGet('__doc__other')")
 	app.evaluate("refreshFileTree(true)")
 	app.locator('#file-tree-list .tree-document[data-name="other"]').click(button="right")
 	app.locator("#context-menu button", has_text="Fold all completed checkboxes").click()
-	assert app.evaluate("localStorage.getItem('__doc__other')") == before
+	assert app.evaluate("storageGet('__doc__other')") == before
 	assert app.locator(".notification-container", has_text="folds aren't saved with documents").count() == 1
 	# the open one is folded, without unsaved changes
 	tab_menu(app, "Fold all completed checkboxes")

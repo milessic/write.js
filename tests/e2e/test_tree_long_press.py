@@ -17,7 +17,7 @@ def phone(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__plan", "<div>plan</div>");
+		storageSet("__doc__plan", "<div>plan</div>");
 		localStorage.setItem("__folders__", '{"folders": ["work"], "documents": {"plan": "work"}}');
 	}""")
 	page.reload()

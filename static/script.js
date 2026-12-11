@@ -2718,9 +2718,15 @@ async function sendLoginRequest(){
 }
 
 function compressObject(input) {
-    const compressed = pako.deflate(input);  // Get Uint8Array
-    const b64 = btoa(String.fromCharCode(...compressed)); // Convert to Base64
+	const b64 = bytesToBase64(pako.deflate(input));
 	return b64.replace(/\//g,"_").replace(/\+/g,"-");
+}
+
+function bytesToBase64(bytes){
+	// in chunks: one String.fromCharCode(...bytes) of a big notebook overflows the call stack
+	let binary = "";
+	for ( let i = 0; i < bytes.length; i += 0x8000 ) { binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)) }
+	return btoa(binary);
 }
 
 function decompressObject(compressed) {

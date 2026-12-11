@@ -21,7 +21,7 @@ def app(browser, server):
 	page.evaluate("""(doc) => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__notes", doc);
+		storageSet("__doc__notes", doc);
 		localStorage.setItem("__autosave__", "1");
 		localStorage.setItem("__lastOpened__", "notes");
 	}""", DOC)
@@ -64,7 +64,7 @@ def test_add_comment_from_the_hover_button(app):
 	assert saved["resolved"] is False
 	assert comments_of(app, "first line") == []
 	# saved with the document (autosave)
-	assert "data-comments" in app.evaluate("localStorage.getItem('__doc__notes')")
+	assert "data-comments" in app.evaluate("storageGet('__doc__notes')")
 
 
 def test_comments_are_newest_first_and_plain_text(app):

@@ -19,7 +19,7 @@ def app(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__notes", "<div>x</div>");
+		storageSet("__doc__notes", "<div>x</div>");
 		localStorage.setItem("__lastOpened__", "notes");
 	}""")
 	page.reload()

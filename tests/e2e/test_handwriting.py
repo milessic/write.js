@@ -876,7 +876,7 @@ def test_pageless_documents_open_as_infinite(app):
 	app.evaluate("""(data) => {
 		const div = document.createElement('div');
 		div.className = 'hw-data'; div.hidden = true; div.dataset.handwriting = data;
-		localStorage.setItem('__doc__old', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
+		storageSet('__doc__old', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
 		openDocumentInTab('old');
 	}""", data)
 	app.wait_for_selector(SURFACE)
@@ -917,7 +917,7 @@ def test_v3_documents_open_and_are_simplified(app):
 	app.evaluate("""(data) => {
 		const div = document.createElement('div');
 		div.className = 'hw-data'; div.hidden = true; div.dataset.handwriting = data;
-		localStorage.setItem('__doc__oldv3', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
+		storageSet('__doc__oldv3', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
 		openDocumentInTab('oldv3');
 	}""", data)
 	app.wait_for_selector(SURFACE)

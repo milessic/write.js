@@ -21,8 +21,8 @@ def app(browser, server):
 	page.evaluate("""(folders) => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__plan", "<div>plan</div>");
-		localStorage.setItem("__doc__list", "<div>list</div>");
+		storageSet("__doc__plan", "<div>plan</div>");
+		storageSet("__doc__list", "<div>list</div>");
 		localStorage.setItem("__folders__", folders);
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", FOLDERS)

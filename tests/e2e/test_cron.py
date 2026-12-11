@@ -31,9 +31,9 @@ def open_app(browser, server, storage):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__other", "<div>other</div>");
+		storageSet("__doc__other", "<div>other</div>");
 		localStorage.setItem("__lastOpened__", "other");
-		for ( const [key, value] of Object.entries(storage) ) { localStorage.setItem(key, value) }
+		for ( const [key, value] of Object.entries(storage) ) { storageSet(key, value) }
 	}""", storage)
 	page.reload()
 	page.wait_for_function("getActiveTab()?.name === 'other'")
@@ -69,7 +69,7 @@ def job(**fields):
 
 
 def stored_counter(page):
-	return page.evaluate("splitDocumentId(localStorage.getItem('__doc__counter')).html")
+	return page.evaluate("splitDocumentId(storageGet('__doc__counter')).html")
 
 
 def stored_crons(page):
@@ -201,7 +201,7 @@ def test_only_the_executor_runs_it(app):
 	row.locator(".cron-set-executor").click()
 	page.wait_for_function("JSON.parse(localStorage.getItem('__crons__')).crons[0].executor === '%s'" % EXECUTOR["id"])
 	page.evaluate("cronTick()")
-	page.wait_for_function("localStorage.getItem('__doc__counter').includes('count: 1')")
+	page.wait_for_function("storageGet('__doc__counter').includes('count: 1')")
 
 
 def test_missed_jobs_are_notified_once(app):
@@ -282,11 +282,11 @@ def test_logged_in_jobs_are_kept_in_the_cloud(browser, server):
 		a.evaluate(f"saveCronJob({{ cron_id: '{job()['cron_id']}' }}, {{ ...{json.dumps(job())}, executor: cronExecutor().id, executor_name: cronExecutor().name, enabled_at: Date.now() }})")
 		assert a.evaluate("localStorage.getItem('__crons__')") is None
 		a.evaluate("cronTick(true)")
-		a.wait_for_function("localStorage.getItem('__doc__counter').includes('count: 1')")
+		a.wait_for_function("storageGet('__doc__counter').includes('count: 1')")
 		b.evaluate("cronTick(true)")
 		b.wait_for_function("cronLog.length === 1")
 		# b isn't the executor
-		assert "count: 0" in b.evaluate("localStorage.getItem('__doc__counter')")
+		assert "count: 0" in b.evaluate("storageGet('__doc__counter')")
 		b.evaluate("openCronModal()")
 		row = b.locator(".cron-rows .cron-row").first
 		row.wait_for()

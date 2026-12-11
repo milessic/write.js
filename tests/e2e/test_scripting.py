@@ -27,7 +27,7 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__plan", doc);
+		storageSet("__doc__plan", doc);
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", DOC)
 	page.reload()
@@ -38,7 +38,7 @@ def app(browser, server):
 
 
 def stored_meta(page, name="plan"):
-	match = META.match(page.evaluate("(name) => localStorage.getItem('__doc__' + name)", name) or "")
+	match = META.match(page.evaluate("(name) => storageGet('__doc__' + name)", name) or "")
 	return json.loads(match.group(1).replace("&quot;", '"')) if match else {}
 
 
@@ -102,7 +102,7 @@ def test_wizard_adds_a_button_that_runs_the_script(app):
 	assert app.locator(f"{NOTES} .script-notification-head").first.text_content() == "Script execution"
 	# saved with the document
 	app.click("#save-btn")
-	assert 'class="script-activator"' in app.evaluate("localStorage.getItem('__doc__plan')")
+	assert 'class="script-activator"' in app.evaluate("storageGet('__doc__plan')")
 
 
 def test_code_is_checked_before_it_is_added(app):
@@ -461,7 +461,7 @@ def test_notification_tells_the_document_changed(app):
 
 def test_get_and_set_the_documents_title(app):
 	toggle_scripts(app)
-	app.evaluate("localStorage.setItem('__doc__taken', '<div>x</div>')")
+	app.evaluate("storageSet('__doc__taken', '<div>x</div>')")
 	add_script(app, "Rename", """
 		const old = getDocTitle();
 		let thrown = "";
@@ -475,7 +475,7 @@ def test_get_and_set_the_documents_title(app):
 	assert app.locator("#tabs .tab.active .tab-name").text_content() == "plan 2"
 	# saved under the new name, the old one goes
 	app.click("#save-btn")
-	assert app.evaluate("[localStorage.getItem('__doc__plan 2') !== null, localStorage.getItem('__doc__plan')]") == [True, None]
+	assert app.evaluate("[storageGet('__doc__plan 2') !== null, storageGet('__doc__plan')]") == [True, None]
 
 
 def test_get_document_id_from_the_menus(app):

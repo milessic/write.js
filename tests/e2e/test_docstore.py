@@ -50,8 +50,8 @@ def seeded(context, server):
 		localStorage.clear();
 		localStorage.setItem('__userConsent__', '1');
 		localStorage.setItem('__autosave__', '0');
-		localStorage.setItem('__doc__alpha', '<div>alpha text</div>');
-		localStorage.setItem('__doc__beta', '<div>beta text</div>');
+		storageSet('__doc__alpha', '<div>alpha text</div>');
+		storageSet('__doc__beta', '<div>beta text</div>');
 		localStorage.setItem('__lastOpened__', 'alpha');
 	}""")
 	page.reload()
@@ -66,7 +66,8 @@ def test_localstorage_documents_move_to_indexeddb(context, server):
 	docs = idb_docs(page)
 	assert set(docs) >= {"alpha", "beta"} and "beta text" in docs["beta"]
 	# gone from localStorage, the settings stay
-	assert page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('__doc__'))") == []
+	# (once the writes made on load, the documents' ids, are in IndexedDB the journal is empty)
+	page.wait_for_function("Object.keys(localStorage).filter(k => k.startsWith('__doc__') || k.startsWith('__docRemoved__')).length === 0")
 	assert page.evaluate("localStorage.getItem('__lastOpened__')") == "alpha"
 	assert page.errors == []
 
@@ -124,3 +125,20 @@ def test_late_load_listeners_still_run(context, server):
 	assert page.evaluate("document.readyState") == "complete"
 	assert page.evaluate("typeof openDocumentFromQuery") == "function"
 	assert page.evaluate("document.querySelectorAll('script[type=\"text/after-docstore\"]').length") == 0
+
+
+def test_a_write_the_page_did_not_live_to_finish_is_kept(context, server):
+	# saved, then reloaded at once: the journal in localStorage brings what IndexedDB may not have got
+	page = seeded(context, server)
+	page.evaluate("""() => {
+		for ( let i = 0; i < 40; i++ ) { docSet('quick ' + i, '<div>quick ' + i + '</div>') }
+		docRemove('beta');
+	}""")
+	page.reload()
+	page.wait_for_function("window.docStoreScriptsRan")
+	names = page.evaluate("docNames()")
+	assert all(f"quick {i}" in names for i in range(40))
+	assert "beta" not in names
+	page.wait_for_function("Object.keys(localStorage).filter(k => k.startsWith('__doc__') || k.startsWith('__docRemoved__')).length === 0")
+	assert "beta" not in idb_docs(page)
+	assert page.errors == []

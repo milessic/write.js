@@ -19,8 +19,8 @@ def app(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__alpha", "<div>alpha one</div><div>alpha two</div>");
-		localStorage.setItem("__doc__beta", "<div>beta one</div>");
+		storageSet("__doc__alpha", "<div>alpha one</div><div>alpha two</div>");
+		storageSet("__doc__beta", "<div>beta one</div>");
 		localStorage.setItem("__lastOpened__", "alpha");
 	}""")
 	page.reload()
@@ -36,7 +36,7 @@ def open_doc(page, name):
 
 
 def stored_text(page, name):
-	return page.evaluate("(name) => { const d = document.createElement('div'); d.innerHTML = localStorage.getItem('__doc__' + name); return d.textContent }", name)
+	return page.evaluate("(name) => { const d = document.createElement('div'); d.innerHTML = storageGet('__doc__' + name); return d.textContent }", name)
 
 
 def test_each_document_gets_its_own_editor_element(app):

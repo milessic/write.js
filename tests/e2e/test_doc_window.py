@@ -10,7 +10,7 @@ pytest.importorskip("playwright")
 
 @pytest.fixture
 def window(page):
-	page.evaluate("""() => localStorage.setItem("__doc__windowed", withDocumentId("<h1>Heading</h1><div>window text</div>", newDocumentId()))""")
+	page.evaluate("""() => storageSet("__doc__windowed", withDocumentId("<h1>Heading</h1><div>window text</div>", newDocumentId()))""")
 	with page.context.expect_page() as opened:
 		page.evaluate("openDocumentWindow('windowed')")
 	win = opened.value
@@ -21,7 +21,7 @@ def window(page):
 	assert win.is_closed() or win.errors == []
 	if not win.is_closed():
 		win.close()
-	page.evaluate("""() => { tabs.filter(t => t.name === "windowed").forEach(t => { t.dirty = false; closeTab(t.id) }); localStorage.removeItem("__doc__windowed") }""")
+	page.evaluate("""() => { tabs.filter(t => t.name === "windowed").forEach(t => { t.dirty = false; closeTab(t.id) }); storageRemove("__doc__windowed") }""")
 
 
 def test_opens_the_document_in_focus_mode(window):
@@ -67,7 +67,7 @@ APP_STATE_JS = "[localStorage.getItem('__openedTabs__'), localStorage.getItem('_
 
 
 def test_app_state_is_left_as_it_is(page):
-	page.evaluate("""() => localStorage.setItem("__doc__windowed", withDocumentId("<h1>Heading</h1>", newDocumentId()))""")
+	page.evaluate("""() => storageSet("__doc__windowed", withDocumentId("<h1>Heading</h1>", newDocumentId()))""")
 	before = page.evaluate(APP_STATE_JS)
 	with page.context.expect_page() as opened:
 		page.evaluate("openDocumentWindow('windowed')")
@@ -76,4 +76,4 @@ def test_app_state_is_left_as_it_is(page):
 	win.evaluate("openTableOfContents(); saveDocumentToLocalStorage()")
 	assert page.evaluate(APP_STATE_JS) == before
 	win.close()
-	page.evaluate("localStorage.removeItem('__doc__windowed')")
+	page.evaluate("storageRemove('__doc__windowed')")

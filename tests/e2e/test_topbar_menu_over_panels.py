@@ -19,7 +19,7 @@ def app(browser, server):
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__layout__", JSON.stringify({treeSide: "right"}));
 		localStorage.setItem("__treeWidth__", "170");
-		localStorage.setItem("__doc__plan", "<div>x</div>");
+		storageSet("__doc__plan", "<div>x</div>");
 		localStorage.setItem("__lastOpened__", "plan");
 	}""")
 	page.reload()

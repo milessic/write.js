@@ -10,6 +10,28 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _wait_for_app(navigate):
+	# the app's scripts run once its documents are read from IndexedDB (static/docstore.js), which can be after the
+	# page's load event: after going to the app, wait for them as a load would have
+	def wrapped(self, *args, **kwargs):
+		response = navigate(self, *args, **kwargs)
+		if self.url.split("?")[0].split("#")[0].endswith("/") and "/api/" not in self.url:
+			self.wait_for_function("window.docStoreScriptsRan === true")
+		return response
+	return wrapped
+
+
+def _patch_navigation():
+	from playwright.sync_api import Page
+	if not getattr(Page, "_waits_for_app", False):
+		Page.goto = _wait_for_app(Page.goto)
+		Page.reload = _wait_for_app(Page.reload)
+		Page._waits_for_app = True
+
+
+_patch_navigation()
+
+
 @pytest.fixture(scope="session")
 def server():
 	# the app on a free port, like run_server.sh
@@ -54,7 +76,7 @@ def app_page(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__viMode__", "1");
-		localStorage.setItem("__doc__test", "<div>test</div>");
+		storageSet("__doc__test", "<div>test</div>");
 	}""")
 	page.reload()
 	page.wait_for_function("window.WriteVi")

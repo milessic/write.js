@@ -9,11 +9,15 @@
  * - documents from before (localStorage "__doc__" keys) move into IndexedDB the first time the page loads
  * - other tabs of the app hear of every change (BroadcastChannel) and get a "docstorechange" event, as they got the
  *   "storage" event when the documents were in localStorage
+ * - a write is journaled in localStorage (the document's "__doc__" key, a deletion's "__docRemoved__" key) until
+ *   IndexedDB has it: a write the page didn't live to finish (the tab closed or reloaded right after a save) is
+ *   taken from there on the next load, like the documents from before
  * - without IndexedDB (blocked by the browser) the documents stay in localStorage, as before
  * Settings and the other small keys stay in localStorage. storageGet/storageSet/storageRemove take either kind of
  * key (a notebook backup or the cloud's notebook has both).
  */
 const docStorePrefix = "__doc__"; // docPrefix (script.js)
+const docStoreRemovedPrefix = "__docRemoved__"; // a deletion not yet in IndexedDB
 const docStoreDbName = "writejs";
 const docStoreName = "docs";
 const docStoreDocs = new Map();
@@ -30,14 +34,29 @@ function docSet(name, html){
 	html = String(html);
 	if ( !docStoreDb ) { localStorage.setItem(docStorePrefix + name, html) } // throws when full, like before
 	docStoreDocs.set(name, html);
-	if ( docStoreDb ) { docStoreWrite(store => store.put(html, name), name) }
+	if ( docStoreDb ) {
+		// journaled until IndexedDB has it (a document too big for localStorage isn't)
+		try {
+			localStorage.removeItem(docStoreRemovedPrefix + name);
+			localStorage.setItem(docStorePrefix + name, html);
+		} catch ( err ) { try { localStorage.removeItem(docStorePrefix + name) } catch ( e ) {} }
+		docStoreWrite(store => store.put(html, name), name, () => {
+			if ( localStorage.getItem(docStorePrefix + name) === html ) { localStorage.removeItem(docStorePrefix + name) }
+		});
+	}
 	docStoreChannel?.postMessage({ name, html });
 }
 
 function docRemove(name){
 	if ( !docStoreDocs.has(name) ) { return }
 	docStoreDocs.delete(name);
-	if ( docStoreDb ) { docStoreWrite(store => store.delete(name), name) } else { localStorage.removeItem(docStorePrefix + name) }
+	try { localStorage.removeItem(docStorePrefix + name) } catch ( err ) {}
+	if ( docStoreDb ) {
+		try { localStorage.setItem(docStoreRemovedPrefix + name, "1") } catch ( err ) {}
+		docStoreWrite(store => store.delete(name), name, () => {
+			if ( !docStoreDocs.has(name) ) { localStorage.removeItem(docStoreRemovedPrefix + name) }
+		});
+	}
 	docStoreChannel?.postMessage({ name, html: null });
 }
 
@@ -74,6 +93,8 @@ function storageEntries(){
 	const entries = [];
 	for ( let i = 0; i < localStorage.length; i++ ) {
 		const key = localStorage.key(i);
+		// (the journal: the documents are below)
+		if ( key.startsWith(docStorePrefix) || key.startsWith(docStoreRemovedPrefix) ) { continue }
 		entries.push([key, localStorage.getItem(key)]);
 	}
 	for ( const [name, html] of docStoreDocs ) { entries.push([docStorePrefix + name, html]) }
@@ -108,11 +129,11 @@ function idbComplete(transaction){
 	});
 }
 
-function docStoreWrite(change, name){
+function docStoreWrite(change, name, written){
 	try {
 		const transaction = docStoreDb.transaction(docStoreName, "readwrite");
 		change(transaction.objectStore(docStoreName));
-		idbComplete(transaction).catch(err => docStoreWriteFailed(name, err));
+		idbComplete(transaction).then(() => { try { written() } catch ( err ) {} }, err => docStoreWriteFailed(name, err));
 	} catch ( err ) { docStoreWriteFailed(name, err) }
 }
 
@@ -133,33 +154,37 @@ function openDocStoreDb(){
 	});
 }
 
-function legacyDocumentKeys(){
+function legacyDocumentKeys(prefix=docStorePrefix){
+	// documents from before IndexedDB and the journal's writes (prefix: docStoreRemovedPrefix, its deletions)
 	const keys = [];
 	for ( let i = 0; i < localStorage.length; i++ ) {
 		const key = localStorage.key(i);
-		if ( key?.startsWith(docStorePrefix) ) { keys.push(key) }
+		if ( key?.startsWith(prefix) ) { keys.push(key) }
 	}
 	return keys;
 }
 
 async function loadDocStore(){
-	let legacy = [];
-	try { legacy = legacyDocumentKeys() } catch ( err ) {}
+	let legacy = [], removed = [];
+	try { legacy = legacyDocumentKeys(); removed = legacyDocumentKeys(docStoreRemovedPrefix) } catch ( err ) {}
 	try {
 		if ( typeof indexedDB === "undefined" ) { throw new Error("no IndexedDB") }
 		const db = await openDocStoreDb();
 		const read = db.transaction(docStoreName, "readonly").objectStore(docStoreName);
 		const [names, htmls] = await Promise.all([idbResult(read.getAllKeys()), idbResult(read.getAll())]);
 		names.forEach((name, i) => docStoreDocs.set(String(name), htmls[i]));
-		if ( legacy.length ) {
-			// localStorage's are newer than any copy here: a tab of the app from before these wrote them
+		if ( legacy.length || removed.length ) {
+			// localStorage's are newer than any copy here: the journal's, or a tab of the app from before wrote them
 			const write = db.transaction(docStoreName, "readwrite");
 			const store = write.objectStore(docStoreName);
 			const moved = legacy.map(key => [key.slice(docStorePrefix.length), localStorage.getItem(key)]).filter(([, html]) => html !== null);
+			const gone = removed.map(key => key.slice(docStoreRemovedPrefix.length));
+			for ( const name of gone ) { store.delete(name) }
 			for ( const [name, html] of moved ) { store.put(html, name) }
 			await idbComplete(write);
+			for ( const name of gone ) { docStoreDocs.delete(name) }
 			for ( const [name, html] of moved ) { docStoreDocs.set(name, html) }
-			for ( const key of legacy ) { localStorage.removeItem(key) }
+			for ( const key of [...legacy, ...removed] ) { localStorage.removeItem(key) }
 		}
 		db.onversionchange = () => db.close();
 		docStoreDb = db;

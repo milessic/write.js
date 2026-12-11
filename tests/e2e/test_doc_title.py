@@ -25,7 +25,7 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__plan", "<h1>Heading</h1><div>plan text</div>");
+		storageSet("__doc__plan", "<h1>Heading</h1><div>plan text</div>");
 		localStorage.setItem("__lastOpened__", "plan");
 	}""")
 	page.reload()
@@ -36,7 +36,7 @@ def app(browser, server):
 
 
 def stored(page, name):
-	return page.evaluate("(name) => localStorage.getItem('__doc__' + name)", name)
+	return page.evaluate("(name) => storageGet('__doc__' + name)", name)
 
 
 def stored_meta(page, name):

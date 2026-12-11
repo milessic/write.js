@@ -15,7 +15,7 @@ def phone(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__test", "<div>test</div>");
+		storageSet("__doc__test", "<div>test</div>");
 	}""")
 	yield page
 	context.close()
@@ -51,7 +51,7 @@ def test_split_documents_and_contents_leave_no_box(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__test", "<div>test</div>");
+		storageSet("__doc__test", "<div>test</div>");
 	}""")
 	page.reload()
 	page.evaluate("openTableOfContents(); setTreeSide('left'); setTocSide('split')")

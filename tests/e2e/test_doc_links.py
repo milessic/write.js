@@ -22,8 +22,8 @@ def app(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__first", "<div>first text</div>");
-		localStorage.setItem("__doc__second", "<div>second text</div>");
+		storageSet("__doc__first", "<div>first text</div>");
+		storageSet("__doc__second", "<div>second text</div>");
 		localStorage.setItem("__lastOpened__", "first");
 	}""")
 	page.reload()
@@ -34,7 +34,7 @@ def app(browser, server):
 
 
 def stored(page, name):
-	return page.evaluate("(name) => localStorage.getItem('__doc__' + name)", name)
+	return page.evaluate("(name) => storageGet('__doc__' + name)", name)
 
 
 def stored_id(page, name):

@@ -22,7 +22,7 @@ def phone(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__plan", "<h1>One</h1><div>x</div><h2>Two</h2>");
+		storageSet("__doc__plan", "<h1>One</h1><div>x</div><h2>Two</h2>");
 		localStorage.setItem("__lastOpened__", "plan");
 	}""")
 	page.reload()

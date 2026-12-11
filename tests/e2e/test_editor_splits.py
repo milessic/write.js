@@ -20,7 +20,7 @@ def drag_document(page, selector, side):
 @pytest.mark.parametrize("side", ["left", "right", "top", "bottom"])
 def test_document_edge_drop(app, source, side):
     app.evaluate("""() => {
-        localStorage.setItem('__doc__second', '<div>second text</div>');
+        storageSet('__doc__second', '<div>second text</div>');
         createTab('second'); renderTabs(); refreshFileTree(true);
     }""")
     selector = '.tree-document[data-name="second"]' if source == "tree" else '#tabs .tab:has-text("second")'
@@ -39,7 +39,7 @@ def test_document_edge_drop(app, source, side):
 
 def test_nested_resize_survives_viewport_and_reload(app):
     app.evaluate("""() => {
-        for (const name of ['two', 'three']) { localStorage.setItem('__doc__'+name, '<div>'+name+'</div>'); createTab(name) }
+        for (const name of ['two', 'three']) { storageSet('__doc__'+name, '<div>'+name+'</div>'); createTab(name) }
         splitEditor(tabs.find(t => t.name === 'two'));
         splitEditor(tabs.find(t => t.name === 'three'), 'bottom');
     }""")
@@ -65,7 +65,7 @@ def test_nested_resize_survives_viewport_and_reload(app):
 
 def test_native_document_drag_and_center_drop(app):
     app.evaluate("""() => {
-        localStorage.setItem('__doc__second', '<div>second text</div>');
+        storageSet('__doc__second', '<div>second text</div>');
         refreshFileTree(true);
     }""")
     target = app.locator('.editor-pane.focused')
@@ -76,7 +76,7 @@ def test_native_document_drag_and_center_drop(app):
     assert app.evaluate("editorSplits.axis") == "y"
     # Center drops retain the replacement/swap behavior without inserting dragged text.
     app.evaluate("""() => {
-        localStorage.setItem('__doc__third', '<div>third text</div>');
+        storageSet('__doc__third', '<div>third text</div>');
         createTab('third'); renderTabs();
     }""")
     app.locator('#tabs .tab:has-text("third")').drag_to(target)

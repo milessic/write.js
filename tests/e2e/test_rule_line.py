@@ -19,7 +19,7 @@ def app(browser, server):
 	page.evaluate("""(doc) => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__rules", doc);
+		storageSet("__doc__rules", doc);
 		localStorage.setItem("__lastOpened__", "rules");
 	}""", DOC)
 	page.reload()
@@ -79,7 +79,7 @@ def test_rule_inside_a_saved_line_is_lifted_when_loaded(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
-		localStorage.setItem("__doc__old", "<h1>h1</h1><div><hr><div>some text</div></div>");
+		storageSet("__doc__old", "<h1>h1</h1><div><hr><div>some text</div></div>");
 		localStorage.setItem("__lastOpened__", "old");
 	}""")
 	page.reload()

@@ -11,8 +11,8 @@ pytest.importorskip("playwright")
 @pytest.fixture
 def vi(page):
 	page.evaluate("""() => {
-		localStorage.setItem("__doc__test", "<div>test</div>");
-		localStorage.setItem("__doc__other", "<div>xyz</div><div>uvw</div>");
+		storageSet("__doc__test", "<div>test</div>");
+		storageSet("__doc__other", "<div>xyz</div><div>uvw</div>");
 		refreshFileTree(true);
 		hideFileTree();
 	}""")

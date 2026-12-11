@@ -21,8 +21,8 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		for ( let i = 0; i < 40; i++ ) { localStorage.setItem("__doc__filler " + String(i).padStart(2, "0"), "<div>x</div>") }
-		localStorage.setItem("__doc__plan", "<div>plan text</div>");
+		for ( let i = 0; i < 40; i++ ) { storageSet("__doc__filler " + String(i).padStart(2, "0"), "<div>x</div>") }
+		storageSet("__doc__plan", "<div>plan text</div>");
 		localStorage.setItem("__folders__", JSON.stringify(folders));
 		localStorage.setItem("__layout__", JSON.stringify({collapsedFolders: ["work", "work/deep"]}));
 		localStorage.setItem("__lastOpened__", "plan");

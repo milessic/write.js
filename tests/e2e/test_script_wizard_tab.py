@@ -11,7 +11,7 @@ from tests.e2e.test_scripting import app, toggle_scripts  # noqa: F401
 
 @pytest.fixture
 def two_tabs(app):
-	app.evaluate("localStorage.setItem('__doc__other', '<div>other text</div>')")
+	app.evaluate("storageSet('__doc__other', '<div>other text</div>')")
 	toggle_scripts(app)
 	app.click("#save-btn")
 	app.locator("#editor").get_by_text("intro", exact=True).click()

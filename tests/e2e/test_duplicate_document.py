@@ -23,8 +23,8 @@ def app(browser, server):
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
 		localStorage.setItem("__autosave__", "0");
-		localStorage.setItem("__doc__plan", "<div>plan text</div>");
-		localStorage.setItem("__doc__list", "<div>list text</div>");
+		storageSet("__doc__plan", "<div>plan text</div>");
+		storageSet("__doc__list", "<div>list text</div>");
 		localStorage.setItem("__folders__", folders);
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", FOLDERS)
@@ -36,7 +36,7 @@ def app(browser, server):
 
 
 def stored(page, name):
-	return page.evaluate("(name) => localStorage.getItem('__doc__' + name)", name)
+	return page.evaluate("(name) => storageGet('__doc__' + name)", name)
 
 
 def content(page, name):
