@@ -36,11 +36,17 @@ def strokes(page):
 	return page.evaluate("readStrokes(focusedPane.editor)")
 
 
+def decoded(page, html):
+	# what a stored document's data-handwriting holds, read as the app reads it (compressed, points as strings)
+	return page.evaluate("""(html) => {
+		const box = document.createElement('div');
+		box.innerHTML = html;
+		return parseHandwritingData(box.querySelector('[data-handwriting]').dataset.handwriting);
+	}""", html)
+
+
 def stored_strokes(page, name="sketch"):
-	html = stored(page, name)
-	start = html.index('data-handwriting="') + len('data-handwriting="')
-	data = html[start:html.index('"', start)].replace("&quot;", '"').replace("&amp;", "&")
-	return [stroke for page in json.loads(data)["pages"] for stroke in page["strokes"]]
+	return [stroke for p in stored_data(page, name)["pages"] for stroke in p["strokes"]]
 
 
 def mouse_stroke(page, points):
@@ -184,9 +190,7 @@ def test_strokes_far_away_are_drawn_when_scrolled_to(app):
 
 
 def stored_data(page, name="sketch"):
-	html = stored(page, name)
-	start = html.index('data-handwriting="') + len('data-handwriting="')
-	return json.loads(html[start:html.index('"', start)].replace("&quot;", '"').replace("&amp;", "&"))
+	return decoded(page, stored(page, name))
 
 
 def page_box(page, index):
@@ -814,6 +818,46 @@ def test_pageless_documents_open_as_infinite(app):
 	assert live_paper(app)["pattern"] == "grid"
 	assert app.evaluate("focusedPane.hw.doc.pages.length") == 1
 	assert len(strokes(app)) == 1
+
+
+# stored compactly (v4): the points as delta strings, the JSON deflated, a pen's stroke simplified when it ends
+def test_stored_compressed_and_simplified(app):
+	app.evaluate("autosaveEnabled = 1")
+	new_handwriting(app)
+	# a straight line drawn slowly: its middle points add nothing
+	mouse_stroke(app, [(40 + i * 5, 100) for i in range(30)])
+	pen_stroke(app, [[40, 140, 0.2], [80, 150, 0.6], [140, 160, 0.95]])
+	drawn = strokes(app)
+	assert len(drawn[0]["p"]) == 2
+	assert [p[2] for p in drawn[1]["p"]] == [0.2, 0.6, 0.95]
+	app.click("#save-btn")
+	html = stored(app, "sketch")
+	assert "&quot;" not in html[html.index('data-handwriting="z:'):]
+	data = stored_data(app)
+	assert data["v"] == 4
+	assert [s["p"] for p in data["pages"] for s in p["strokes"]] == [s["p"] for s in drawn]
+	# the raw JSON: points as one string
+	raw = app.evaluate("""() => JSON.parse(pako.inflate(Uint8Array.from(atob(
+		focusedPane.editor.querySelector('[data-handwriting]').dataset.handwriting.slice(2)), c => c.charCodeAt(0)), {to: 'string'}))""")
+	assert isinstance(raw["pages"][0]["strokes"][1]["p"], str)
+
+
+def test_v3_documents_open_and_are_simplified(app):
+	line = [[10 + i, 10, 0.5] for i in range(50)]
+	data = json.dumps({"v": 3, "paper": {"size": "A5", "pattern": "blank", "color": "theme"}, "pages": [{"id": "p1", "strokes": [
+		{"t": "ballpen", "c": "ink", "w": 1, "p": line},
+		{"t": "shape", "k": "rect", "c": "ink", "w": 1, "p": [[20, 20, 0.5], [60, 60, 0.5]]},
+	]}]})
+	app.evaluate("""(data) => {
+		const div = document.createElement('div');
+		div.className = 'hw-data'; div.hidden = true; div.dataset.handwriting = data;
+		localStorage.setItem('__doc__oldv3', withDocumentId(div.outerHTML, newDocumentId(), {type: 'handwriting'}));
+		openDocumentInTab('oldv3');
+	}""", data)
+	app.wait_for_selector(SURFACE)
+	drawn = strokes(app)
+	assert drawn[0]["p"] == [[10, 10, 0.5], [59, 10, 0.5]]
+	assert drawn[1]["p"] == [[20, 20, 0.5], [60, 60, 0.5]]
 
 
 # the new window: its contents are the pages

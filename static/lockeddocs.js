@@ -249,7 +249,7 @@ function isLockedHtml(html){
 }
 
 function documentIsProtected(name){
-	return Boolean(name) && documentExists(name) && isLockedHtml(splitDocumentId(localStorage.getItem(docPrefix + name)).html);
+	return Boolean(name) && documentExists(name) && isLockedHtml(splitDocumentId(docGet(name)).html);
 }
 
 // tabs
@@ -389,7 +389,7 @@ function passwordState(target){
 async function changeDocumentPassword(target, { protect, current="", password="" }){
 	// protect: keep (or set) a password, password: the new one (empty keeps it); returns an error message or ""
 	const { tab, name } = passwordTarget(target);
-	const stored = name ? splitDocumentId(localStorage.getItem(docPrefix + name)) : null;
+	const stored = name ? splitDocumentId(docGet(name)) : null;
 	const storedLocked = stored && isLockedHtml(stored.html);
 	const payload = tabIsLocked(tab) ? tab.lockedHtml : storedLocked ? stored.html : null;
 	let keys = tab?.lock || null;
@@ -406,7 +406,7 @@ async function changeDocumentPassword(target, { protect, current="", password=""
 		if ( plain === null ) { return "The saved document has another password, reopen it" }
 		const content = newKeys ? encryptDocumentHtml(plain, newKeys) : plain;
 		try {
-			localStorage.setItem(docPrefix + name, withDocumentId(content, stored.id || newDocumentId(), stored.meta));
+			docSet(name, withDocumentId(content, stored.id || newDocumentId(), stored.meta));
 		} catch ( err ) {
 			informError("Could not save document!", err);
 			return "Could not save the document";

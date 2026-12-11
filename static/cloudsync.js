@@ -99,7 +99,7 @@ function documentSyncHash(name, html){
 function localDocumentsById(){
 	const docs = new Map();
 	for ( const name of getDocumentNamesFromLocalStorage() || [] ) {
-		const html = localStorage.getItem(docPrefix + name);
+		const html = docGet(name);
 		const id = splitDocumentId(html).id;
 		if ( id ) { docs.set(id, { id, name, html, hash: documentSyncHash(name, html) }) }
 	}
@@ -254,7 +254,7 @@ async function syncDocuments(state, conflicts){
 		conflicts.push({ key: docPrefix + doc.name, name: doc.name, local: mine, remote: html, id, version: remote.version, remoteName: remote.name });
 	}
 	for ( const [doc, remote] of remove ) {
-		localStorage.removeItem(docPrefix + doc.name);
+		docRemove(doc.name);
 		closeTabsOfDocument(doc.name);
 		forgetDocumentFolder(doc.name);
 		delete state.docs[doc.id];
@@ -318,10 +318,10 @@ function applyPulledDocument(state, remote, doc){
 		for ( let i = 2; documentExists(name); i++ ) { name = `${taken} (cloud ${i})` }
 	}
 	if ( doc && doc.name !== name ) {
-		localStorage.removeItem(docPrefix + doc.name);
+		docRemove(doc.name);
 		renameDocumentTabs(doc.name, name);
 	}
-	localStorage.setItem(docPrefix + name, html);
+	docSet(name, html);
 	reloadDocumentTabs(name);
 	state.docs[remote.doc_id] = { version: remote.version, hash: documentSyncHash(name, html) };
 }

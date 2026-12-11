@@ -446,7 +446,7 @@ async function executeCronJob(job){
 		editor.className = "editor";
 		editor.dataset.docId = job.doc_id;
 		editor.dataset.docName = name;
-		editor.innerHTML = unsavedDocumentHtml(name) ?? splitDocumentId(localStorage.getItem(docPrefix + name)).html;
+		editor.innerHTML = unsavedDocumentHtml(name) ?? splitDocumentId(docGet(name)).html;
 	}
 	const activators = [...editor.querySelectorAll(".script-activator")].filter((a) => a.textContent.trim() === job.script);
 	if ( activators.length !== 1 ) { return { ok: false, message: activators.length ? `${activators.length} scripts are named '${job.script}'` : `there is no script '${job.script}'` } }
@@ -530,7 +530,7 @@ function cronScriptNames(name){
 	// the display names of the document's scripts, as it is stored (or edited in its tab)
 	if ( !name || !documentExists(name) ) { return [] }
 	const root = document.createElement("div");
-	root.innerHTML = unsavedDocumentHtml(name) ?? splitDocumentId(localStorage.getItem(docPrefix + name)).html;
+	root.innerHTML = unsavedDocumentHtml(name) ?? splitDocumentId(docGet(name)).html;
 	return [...new Set([...root.querySelectorAll(".script-activator")].map((a) => a.textContent.trim()).filter(Boolean))];
 }
 

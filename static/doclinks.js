@@ -60,7 +60,7 @@ function unescapeHtmlAttribute(text){
 }
 
 function documentIdOf(name){
-	return splitDocumentId(localStorage.getItem(docPrefix + name)).id;
+	return splitDocumentId(docGet(name)).id;
 }
 
 function documentNameById(id){
@@ -75,12 +75,11 @@ function ensureDocumentIds(withTabs=true){
 	if ( !validateUserConsent(false) ) { return }
 	const seen = new Set();
 	for ( const name of getDocumentNamesFromLocalStorage() ) {
-		const key = docPrefix + name;
-		const stored = localStorage.getItem(key);
+		const stored = docGet(name);
 		let { id } = splitDocumentId(stored);
 		if ( !id || seen.has(id) ) {
 			id = id ? newDocumentId() : legacyDocumentId(name);
-			localStorage.setItem(key, withDocumentId(stored, id));
+			docSet(name, withDocumentId(stored, id));
 			// on load this runs before workspace.js, which has no tabs yet
 			if ( withTabs ) { tabs.filter(t => t.savedName === name).forEach(t => { t.docId = id }) }
 		}
@@ -110,7 +109,7 @@ function documentHtmlToStore(tab=getActiveTab(), name=getDocumentName(), html=ge
 	}
 	if ( !documentFoldsSaved() ) { html = withoutFolds(html) } // folding.js
 	html = documentContentToStore(tab, html); // encrypted with its password (lockeddocs.js)
-	return withDocumentId(html, id, tab?.meta ?? (documentExists(name) ? splitDocumentId(localStorage.getItem(docPrefix + name)).meta : {}));
+	return withDocumentId(html, id, tab?.meta ?? (documentExists(name) ? splitDocumentId(docGet(name)).meta : {}));
 }
 
 function fillDocumentLinkOptions(datalist){

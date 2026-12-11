@@ -1,11 +1,12 @@
 // Handwriting documents: drawn with a mouse, a pen (Wacom, Apple Pencil, S Pen: pressure) or a finger.
 // A handwriting document has {type: "handwriting"} in its metadata (doclinks.js) and its content is one hidden div
-// whose data-handwriting holds the drawing as JSON, so saving, autosave, sync, duplicating and password protection
+// whose data-handwriting holds the drawing as JSON (compressed, see handwritingData), so saving, autosave, sync, duplicating and password protection
 // work on it as on any document (they read the editor's innerHTML):
-//   {v: 3, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke]}]}
+//   {v: 4, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke]}]}
 //   (name: what the user called the page; without one it is "Page 2")
 //   (v2 "pageless" documents, {paper, strokes}, open as Infinite with one page)
 //   stroke: {t: tool, c: "ink" | "#rrggbb", w: width multiplier, p: [[x, y, pressure], ...]}, x and y in the page's px
+//            (stored as a string, see encodePoints)
 //   shape:  {t: "shape", k: "line" | "rect" | "ellipse", c: border color, f?: fill color, r?: corner radius (px),
 //            w, p: [[x0, y0, .5], [x1, y1, .5]]} (a line's ends, a rectangle's or an ellipse's corners)
 // The paper is asked for when the document is created, its pattern and color can be changed later (the toolbar).
@@ -153,10 +154,102 @@ function cleanStrokes(strokes){
 		&& (s.t !== "shape" || (s.p.length >= 2 && ["line", "rect", "ellipse"].includes(s.k)))) : [];
 }
 
+// Stored compactly (v4), a page full of writing is a few tens of KB instead of hundreds:
+// - a stroke's points are one string of integers, x and y in tenths of a px and the pressure in hundredths, each
+//   point as the change from the one before (the first from 0): "1234,5678,52;3,-1,0;4,-2,1"
+// - the whole JSON is deflated (pako) and base64'd, with "z:" in front (without pako: the JSON as it is)
+// - a pen's stroke is simplified when it ends (simplifyPoints), and so are the strokes of documents from before v4
+//   when they are opened
+// v2 and v3 documents (points as arrays, the JSON not compressed) still open.
+const handwritingCompressedPrefix = "z:";
+
+function encodePoints(points){
+	let px = 0, py = 0, pp = 0;
+	return points.map(([x, y, p]) => {
+		const ix = Math.round(x * 10), iy = Math.round(y * 10), ip = Math.round(p * 100);
+		const out = `${ix - px},${iy - py},${ip - pp}`;
+		px = ix; py = iy; pp = ip;
+		return out;
+	}).join(";");
+}
+
+function decodePoints(text){
+	let x = 0, y = 0, p = 0;
+	return text.split(";").map(point => {
+		const [dx, dy, dp] = point.split(",").map(Number);
+		x += dx || 0; y += dy || 0; p += dp || 0;
+		return [x / 10, y / 10, p / 100];
+	});
+}
+
+function simplifyPoints(points, tolerance=0.2, pressureTolerance=0.02){
+	// Ramer–Douglas–Peucker: drops the points the stroke would pass within the tolerance (page px) of anyway, and
+	// whose pressure is what its neighbours' would give there (within pressureTolerance)
+	if ( points.length < 3 ) { return points }
+	const keep = new Uint8Array(points.length);
+	keep[0] = keep[points.length - 1] = 1;
+	const spans = [[0, points.length - 1]];
+	while ( spans.length ) {
+		const [a, b] = spans.pop();
+		const [ax, ay, ap] = points[a];
+		const [bx, by, bp] = points[b];
+		const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+		let worst = 1, index = -1;
+		for ( let i = a + 1; i < b; i++ ) {
+			const [x, y, p] = points[i];
+			const t = length2 ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / length2)) : 0;
+			const off = Math.hypot(x - (ax + t * dx), y - (ay + t * dy)) / tolerance;
+			const pressureOff = Math.abs(p - (ap + (bp - ap) * t)) / pressureTolerance;
+			const score = Math.max(off, pressureOff);
+			if ( score > worst ) { worst = score; index = i }
+		}
+		if ( index >= 0 ) {
+			keep[index] = 1;
+			spans.push([a, index], [index, b]);
+		}
+	}
+	return points.filter((_, i) => keep[i]);
+}
+
+function bytesToBase64(bytes){
+	let binary = "";
+	for ( let i = 0; i < bytes.length; i += 0x8000 ) { binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)) }
+	return btoa(binary);
+}
+
+function handwritingData(doc){
+	// what data-handwriting holds
+	const json = handwritingJson(doc);
+	if ( typeof pako === "undefined" ) { return json }
+	// (the fastest level: it runs on every stroke, and is nearly as small)
+	return handwritingCompressedPrefix + bytesToBase64(pako.deflate(json, { level: 1 }));
+}
+
+function parseHandwritingData(data){
+	// data-handwriting's value: {v, paper, pages: [{id, name?, strokes}]} (or v2's {paper, strokes}) with the points as
+	// arrays, {} when it can't be read
+	try {
+		const json = data?.startsWith(handwritingCompressedPrefix)
+			? pako.inflate(Uint8Array.from(atob(data.slice(handwritingCompressedPrefix.length)), c => c.charCodeAt(0)), { to: "string" })
+			: data;
+		const parsed = JSON.parse(json || "{}") || {};
+		const old = !(parsed.v >= 4);
+		const points = (stroke) => {
+			if ( !stroke || typeof stroke !== "object" ) { return stroke }
+			const p = typeof stroke.p === "string" ? decodePoints(stroke.p) : stroke.p;
+			return { ...stroke, p: old && stroke.t !== "shape" && Array.isArray(p) ? simplifyPoints(p) : p };
+		};
+		if ( Array.isArray(parsed.pages) ) {
+			parsed.pages = parsed.pages.map(page => Array.isArray(page?.strokes) ? { ...page, strokes: page.strokes.map(points) } : page);
+		}
+		if ( Array.isArray(parsed.strokes) ) { parsed.strokes = parsed.strokes.map(points) }
+		return parsed;
+	} catch ( err ) { return {} }
+}
+
 function readHandwriting(editor){
 	// {paper, pages: [{id, strokes}]}
-	let parsed = {};
-	try { parsed = JSON.parse(editor.querySelector("[data-handwriting]")?.dataset.handwriting || "{}") || {} } catch ( err ) {}
+	const parsed = parseHandwritingData(editor.querySelector("[data-handwriting]")?.dataset.handwriting);
 	const paper = normalizePaper(parsed.paper);
 	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), name: cleanPageName(p?.name), strokes: cleanStrokes(p?.strokes) }));
 	// strokes drawn before it had pages (pageless) go on the first page
@@ -166,13 +259,13 @@ function readHandwriting(editor){
 
 function handwritingJson(doc){
 	const strokes = (list) => list.map(({ t, c, w, p, k, f, r }) => t === "shape"
-		? { t, k, c, w, p, ...(f ? { f } : {}), ...(r ? { r } : {}) }
-		: { t, c, w, p });
-	return JSON.stringify({ v: 3, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes) })) });
+		? { t, k, c, w, p: encodePoints(p), ...(f ? { f } : {}), ...(r ? { r } : {}) }
+		: { t, c, w, p: encodePoints(p) });
+	return JSON.stringify({ v: 4, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes) })) });
 }
 
 function handwritingHtml(doc){
-	return `<div class="hw-data" hidden data-handwriting="${escapeHtmlText(handwritingJson(doc))}"></div>`;
+	return `<div class="hw-data" hidden data-handwriting="${escapeHtmlText(handwritingData(doc))}"></div>`;
 }
 
 function emptyHandwritingHtml(paper=defaultPaper()){
@@ -186,7 +279,7 @@ function writeHandwriting(editor, doc){
 		editor.innerHTML = handwritingHtml(doc);
 		return;
 	}
-	data.dataset.handwriting = handwritingJson(doc);
+	data.dataset.handwriting = handwritingData(doc);
 }
 
 function readStrokes(editor){
@@ -233,7 +326,7 @@ function saveCreatedHandwriting(){
 	try {
 		if ( !validateDocumentName(false) || !focusedDocumentConsistent("save") ) { return }
 		const name = getDocumentName();
-		localStorage.setItem(docPrefix + name, documentHtmlToStore());
+		docSet(name, documentHtmlToStore());
 		saveAsLastOpenedDocument(name);
 		markActiveTabSaved();
 		if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() }
@@ -1357,6 +1450,7 @@ function handwritingPointerUp(pane, e, cancelled=false){
 		const { x0, y0, x1, y1 } = shapeCorners(stroke);
 		if ( Math.hypot(x1 - x0, y1 - y0) < 2 ) { drawLiveStroke(pane); return }
 	}
+	if ( stroke.t !== "shape" ) { stroke.p = simplifyPoints(stroke.p) }
 	strokeBounds(stroke);
 	page.strokes.push(stroke);
 	drawLiveStroke(pane);

@@ -150,15 +150,20 @@ window.addEventListener("beforeunload", (e) => {
 });
 window.addEventListener("pagehide", savePositions);
 // documents changed in another browser tab (a document window): tabs without unsaved edits show the new content
-window.addEventListener("storage", (e) => {
-	if ( e.key?.startsWith(docPrefix) && e.newValue !== null ) {
-		const name = e.key.slice(docPrefix.length);
-		const stored = splitDocumentId(e.newValue);
+// (the documents' changes come from docstore.js, the settings' from localStorage)
+window.addEventListener("docstorechange", (e) => {
+	const { name, html } = e.detail;
+	if ( html !== null ) {
+		const stored = splitDocumentId(html);
 		const changed = (t) => readableStoredHtml(t, stored.html) !== paneOfTab(t).editor.innerHTML || JSON.stringify(stored.meta) !== JSON.stringify(t.meta ?? {});
 		if ( tabs.some(t => t.name === name && !t.dirty && paneOfTab(t) && changed(t)) ) {
 			reloadDocumentTabs(name);
 		}
 	}
+	refreshFileTree();
+	renderTabs();
+});
+window.addEventListener("storage", () => {
 	refreshFileTree();
 	renderTabs();
 });
@@ -516,7 +521,7 @@ function restoreOpenedTabs(){
 }
 
 function documentExists(name){
-	return validateUserConsent(false) && localStorage.getItem(docPrefix + name) !== null;
+	return validateUserConsent(false) && docGet(name) !== null;
 }
 
 
@@ -1155,7 +1160,7 @@ function storeFolds(editor){
 	const tab = pane && tabById(pane.tabId);
 	if ( !tab || tab.dirty || !tab.savedName || tabLabelName(tab) !== tab.savedName || !documentExists(tab.savedName) || !validateUserConsent(false) ) { return }
 	try {
-		localStorage.setItem(docPrefix + tab.savedName, documentHtmlToStore(tab, tab.savedName, editor.innerHTML));
+		docSet(tab.savedName, documentHtmlToStore(tab, tab.savedName, editor.innerHTML));
 	} catch ( err ) {
 		return;
 	}
@@ -1210,7 +1215,7 @@ function saveAllTabs(){
 		for ( const tab of unsaved.filter(t => tabLabelName(t)) ) {
 			const name = tabLabelName(tab);
 			const pane = paneOfTab(tab);
-			localStorage.setItem(docPrefix + name, documentHtmlToStore(tab, name, pane ? pane.editor.innerHTML : tab.html));
+			docSet(name, documentHtmlToStore(tab, name, pane ? pane.editor.innerHTML : tab.html));
 			markTabSaved(tab, name);
 			// a tab that isn't shown reloads its document from localStorage (loadPane)
 			if ( !pane ) { tab.html = null }
@@ -1240,7 +1245,7 @@ function tabLabelName(tab){
 function removeRenamedDocument(oldName){
 	// the document was saved under a new name: the old one goes, unless another tab still holds it
 	if ( tabs.some(t => t.name === oldName) ) { return }
-	localStorage.removeItem(docPrefix + oldName);
+	docRemove(oldName);
 	forgetDocumentFolder(oldName);
 }
 
@@ -1258,12 +1263,12 @@ function duplicateDocuments(names){
 	try {
 		for ( const name of names.filter(documentExists) ) {
 			const copy = duplicateName(name);
-			const stored = splitDocumentId(localStorage.getItem(docPrefix + name));
+			const stored = splitDocumentId(docGet(name));
 			const unsaved = tabs.find(t => t.name === name && t.dirty);
 			// a password protected copy has the same password, its unsaved text encrypted (lockeddocs.js)
 			const html = unsaved ? documentContentToStore(unsaved, unsavedDocumentHtml(name)) : stored.html;
 			const meta = unsaved?.meta ?? stored.meta;
-			localStorage.setItem(docPrefix + copy, withDocumentId(html, newDocumentId(), meta));
+			docSet(copy, withDocumentId(html, newDocumentId(), meta));
 			assignDocumentFolder(copy, folderOfDocument(name));
 			copies.push(copy);
 		}
@@ -1334,7 +1339,7 @@ function changeDocument(name, change){
 function changeStoredDocument(name, change, keys=null){
 	// folds aren't saved with documents (Settings > Save folding state): a document that isn't opened stays as it is
 	if ( !documentExists(name) || (change.folds && !documentFoldsSaved()) ) { return 0 }
-	const stored = splitDocumentId(localStorage.getItem(docPrefix + name));
+	const stored = splitDocumentId(docGet(name));
 	// a password protected document (lockeddocs.js): its text is changed only with the keys of its unlocked tab, its
 	// metadata always
 	const locked = isLockedHtml(stored.html);
@@ -1345,7 +1350,7 @@ function changeStoredDocument(name, change, keys=null){
 	if ( !changed ) { return changed }
 	const content = !locked ? root.innerHTML : plain === null ? stored.html : encryptDocumentHtml(root.innerHTML, keys);
 	try {
-		localStorage.setItem(docPrefix + name, withDocumentId(content, stored.id || documentIdOf(name) || newDocumentId(), stored.meta));
+		docSet(name, withDocumentId(content, stored.id || documentIdOf(name) || newDocumentId(), stored.meta));
 	} catch ( err ) {
 		informError("Could not save document!", err);
 		return 0;
@@ -1372,7 +1377,7 @@ function storedDocumentMeta(name){
 	// the metadata of a document as its opened tab has it, else as it is stored
 	const tab = tabs.find(t => t.name === name && (paneOfTab(t) || t.html !== null));
 	if ( tab ) { return tab.meta ?? {} }
-	return documentExists(name) ? splitDocumentId(localStorage.getItem(docPrefix + name)).meta : {};
+	return documentExists(name) ? splitDocumentId(docGet(name)).meta : {};
 }
 
 function tabDocumentMeta(tab){
@@ -1403,7 +1408,7 @@ function documentMatchesSearch(name, query){
 function documentContentSize(name, id=null){
 	const tab = tabs.find(t => id ? t.docId === id : t.name === name);
 	const pane = tab && paneOfTab(tab);
-	const html = pane ? pane.editor.innerHTML : tab?.html ?? splitDocumentId(localStorage.getItem(docPrefix + (tab?.savedName || name))).html;
+	const html = pane ? pane.editor.innerHTML : tab?.html ?? splitDocumentId(docGet(tab?.savedName || name)).html;
 	return new Blob([html]).size;
 }
 
@@ -1950,7 +1955,7 @@ function loadPane(pane){
 	let html = tab.html;
 	if ( html === null ) {
 		// the stored document's id stays on the tab, the editor shows only the content (doclinks.js)
-		const stored = splitDocumentId(documentExists(tab.name) ? localStorage.getItem(docPrefix + tab.name) : "");
+		const stored = splitDocumentId(documentExists(tab.name) ? docGet(tab.name) : "");
 		html = stored.html;
 		if ( stored.id ) { tab.docId = stored.id }
 		// a document not saved yet keeps what its tab has (a handwriting one, handwriting.js)
@@ -2377,7 +2382,7 @@ function deleteFolder(folder){
 		if ( !showConfirm(`Folder '${displayFolder(folder)}' is not empty. Delete it together with its ${counts}?` + (shown ? `\n\n${shown}` : "")) ) { return }
 	}
 	for ( const name of names ) {
-		localStorage.removeItem(docPrefix + name);
+		docRemove(name);
 		closeTabsOfDocument(name);
 	}
 	store.folders = store.folders.filter(f => !isInFolder(f, folder));
@@ -2524,7 +2529,7 @@ function deleteDocuments(names){
 	if ( !showConfirm(`Delete ${names.length} documents?\n\n${shown}`) ) { return }
 	const store = readFolders();
 	for ( const name of names ) {
-		localStorage.removeItem(docPrefix + name);
+		docRemove(name);
 		delete store.documents[name];
 		closeTabsOfDocument(name);
 	}

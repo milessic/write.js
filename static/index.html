@@ -319,32 +319,34 @@
 	-->
 	<script src="{{ static_url('showdown.min.js') }}"></script>
 	<script src="{{ static_url('pako.js') }}"></script>
-    <script src="{{ static_url('carettrace.js') }}"></script>
-    <script src="{{ static_url('script.js') }}" data-vi-src="{{ static_url('vi.js') }}"></script>
-    <script src="{{ static_url('doclinks.js') }}"></script>
-    <script src="{{ static_url('lockeddocs.js') }}"></script>
-    <script src="{{ static_url('workspace.js') }}"></script>
-    <script src="{{ static_url('autodetect.js') }}"></script>
-    <script src="{{ static_url('folding.js') }}"></script>
-    <script src="{{ static_url('checklist.js') }}"></script>
-    <script src="{{ static_url('linenumbers.js') }}"></script>
-    <script src="{{ static_url('toc.js') }}"></script>
-    <script src="{{ static_url('floatingheadings.js') }}"></script>
-    <script src="{{ static_url('comments.js') }}"></script>
-    <script src="{{ static_url('codeblocks.js') }}"></script>
-    <script src="{{ static_url('tables.js') }}"></script>
-    <script src="{{ static_url('search.js') }}"></script>
-    <script src="{{ static_url('docwindow.js') }}"></script>
-    <script src="{{ static_url('scriptapi.js') }}"></script>
-    <script src="{{ static_url('scripting.js') }}"></script>
-    <script src="{{ static_url('handwriting.js') }}"></script>
-    <script src="{{ static_url('secrets.js') }}"></script>
-    <script src="{{ static_url('cron.js') }}"></script>
+	<!-- the documents are read from IndexedDB first, then the scripts below run in order (docstore.js) -->
+	<script src="{{ static_url('docstore.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('carettrace.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('script.js') }}" data-vi-src="{{ static_url('vi.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('doclinks.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('lockeddocs.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('workspace.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('autodetect.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('folding.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('checklist.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('linenumbers.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('toc.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('floatingheadings.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('comments.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('codeblocks.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('tables.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('search.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('docwindow.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('scriptapi.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('scripting.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('handwriting.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('secrets.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('cron.js') }}"></script>
 	{% if is_authenticated %}
-    	<script src="{{ static_url('script3.js') }}"></script>
-    	<script src="{{ static_url('cloudsync.js') }}"></script>
+    	<script type="text/after-docstore" src="{{ static_url('script3.js') }}"></script>
+    	<script type="text/after-docstore" src="{{ static_url('cloudsync.js') }}"></script>
 	{% else %}
-    	<script src="{{ static_url('script2.js') }}"></script>
+    	<script type="text/after-docstore" src="{{ static_url('script2.js') }}"></script>
 	{% endif %}
 </body>
 </html>

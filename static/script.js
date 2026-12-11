@@ -939,7 +939,7 @@ function saveDocumentToLocalStorage(){
 		if ( !validateDocumentName() ){return}
 		if ( !focusedDocumentConsistent("save") ) { return }
 		let documentText = documentHtmlToStore();
-		localStorage.setItem(docPrefix + documentNameValue, documentText);
+		docSet(documentNameValue, documentText);
 		setUserLoggedIn(null);
 		setUserConsent(userConsent);
 		saveAsLastOpenedDocument(documentNameValue);
@@ -958,15 +958,7 @@ function saveDocumentToLocalStorage(){
 
 function getDocumentNamesFromLocalStorage(){
 	if ( !validateUserConsent() ) { return }
-	const documentNames = [];
-	for ( let ls_object of Object.entries(localStorage) ){
-		let key = ls_object[0];
-		if ( key.startsWith(docPrefix)){
-			let documentName = key.replace(docPrefix, '');
-			documentNames.push(documentName);
-		}
-	}
-	return documentNames;
+	return docNames(); // docstore.js
 }
 
 function checkIfDocumentNameExists(name){
@@ -982,7 +974,7 @@ function performAutoSave(){
 		let name = getDocumentName();
 		if (!getDocumentText()){return}
 		if ( !focusedDocumentConsistent("autosave") ) { return }
-		localStorage.setItem(docPrefix + name, documentHtmlToStore());
+		docSet(name, documentHtmlToStore());
 		saveAsLastOpenedDocument(name)
 		markActiveTabSaved();
 		if ( typeof handleRemoteAutosave !== "undefined" ){
@@ -1028,7 +1020,7 @@ function deleteOverlay(){
 
 function getDocumentTextFromLocalStorage(name){
 	if ( !validateUserConsent() ) { return }
-	let text = localStorage.getItem(docPrefix + name);
+	let text = docGet(name);
 	if (!text) {
 		informError(`Document with name "${name}" has not been found!`, '');
 		return null
@@ -1045,7 +1037,7 @@ function loadDocumentFromLocalStorage(name){
 function deleteDocumentInLocalStorage(name){
 	if ( !validateUserConsent() ) { return }
 	if ( showConfirm(`Delete document '${name}' ?`) ){
-		localStorage.removeItem(docPrefix + name);
+		docRemove(name);
 		forgetDocumentFolder(name);
 		closeTabsOfDocument(name);
 		refreshFileTree();
@@ -1501,11 +1493,11 @@ function isDeviceOnlyKey(key){
 
 function getAllLocalStorageItems() {
 	if ( !validateUserConsent() ) { return [] }
+	// the settings (localStorage) and the documents (docstore.js)
 	const data = {}
-	for ( var i = 0, len = localStorage.length; i < len; ++i ) {
-	  const key = localStorage.key( i );
-	  if ( isDeviceOnlyKey(key) ) { continue }
-	  data[key] = localStorage.getItem( localStorage.key( i ) );
+	for ( const [key, value] of storageEntries() ) {
+		if ( isDeviceOnlyKey(key) ) { continue }
+		data[key] = value;
 	}
 	return data
 }
@@ -1537,7 +1529,7 @@ function loadDataFromLocalStorageJson(jsonObject, excludeCurrentDocument=false, 
 		}
 		const name = key.startsWith(docPrefix) ? key.replace(docPrefix, "") : null;
 		const unsaved = name === null ? null : unsavedDocumentHtml(name);
-		const existingDocument = localStorage.getItem(key)
+		const existingDocument = storageGet(key)
 		if ( existingDocument === value ) { synced[key] = value; continue }
 		if ( fromCloud && base[key] === hashText(value) ) { continue } // only this device changed it
 		const editedHere = existingDocument != null && ( !fromCloud || unsaved !== null || base[key] !== hashText(existingDocument) );
@@ -1548,7 +1540,7 @@ function loadDataFromLocalStorageJson(jsonObject, excludeCurrentDocument=false, 
 		if ( editedHere && !showConfirm(`!Do you want to overwrite '${key}'?`) ) { continue }
 
 		// set remote value
-		localStorage.setItem(key, value);
+		storageSet(key, value);
 		synced[key] = value;
 		if ( name !== null ) { reloadDocumentTabs(name) }
 	}
@@ -1610,12 +1602,12 @@ function resolveSyncConflicts(conflicts, sourceLabel, fromCloud, onResolved=null
 	modal.querySelectorAll("[data-pick]").forEach((btn) => btn.addEventListener("click", () => {
 		const pick = btn.dataset.pick;
 		if ( pick === "remote" ) {
-			localStorage.setItem(key, remote);
+			storageSet(key, remote);
 			reloadDocumentTabs(name, true);
 		} else if ( pick === "both" ) {
 			let copyName = `${name} (${sourceLabel.toLowerCase()})`;
 			for ( let i = 2; documentExists(copyName); i++ ) { copyName = `${name} (${sourceLabel.toLowerCase()} ${i})` }
-			localStorage.setItem(docPrefix + copyName, withDocumentId(remote, newDocumentId()));
+			docSet(copyName, withDocumentId(remote, newDocumentId()));
 			const folder = folderOfDocument(name);
 			if ( folder ) { assignDocumentFolder(copyName, folder) }
 		}
@@ -1740,10 +1732,9 @@ function notebookDataHtml(){
 }
 
 function purgeLocalStorage(doConfirm=true){
-	if ( !doConfirm ){
+	if ( !doConfirm || confirm("Do you really want to delete everything from Browser?") ){
 		localStorage.clear();
-	} else if ( confirm("Do you really want to delete everything from Browser?") ){
-		localStorage.clear();
+		docClear();
 	}
 	setUserLoggedIn(userLoggedIn);
 	refreshFileTree();
@@ -2899,13 +2890,7 @@ function createAccountDeletedNotification(){
 }
 
 function countDocuments(){
-	let count = 0;
-	for ( let e of Object.entries(localStorage)){
-		if ( e.startsWith(docPrefix)){
-			count ++;
-		}
-	}
-	return count;
+	return docNames().length;
 }
 
 function loadNotebookFromJson(json, excludeCurrentDocument=true, loadLastOpened=true, fromCloud=false){
