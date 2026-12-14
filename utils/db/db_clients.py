@@ -322,6 +322,67 @@ class DbClient:
     def delete_script_secret(self, user_id: int, name: str) -> bool:
         return bool(len(self._execute(docs.user_script_secrets["delete"], user_id, name)))
 
+    # SHARING - document_shares
+    SHARE_FIELDS = ("share_id", "notebook_id", "kind", "target", "user_id", "role", "shared_by")
+
+    def list_shares_for_user(self, user_id: int) -> list[dict]:
+        r"what is shared with the user, with each notebook's owner"
+        rows = self._execute(docs.document_shares["list_for_user"], user_id)
+        return [
+            {"share_id": r[0], "notebook_id": r[1], "kind": r[2], "target": r[3], "role": r[4], "owner_id": r[5], "owner": r[6]}
+            for r in (rows[0] if rows else [])
+        ]
+
+    def list_shares_for_notebook(self, notebook_id: int) -> list[dict]:
+        rows = self._execute(docs.document_shares["list_for_notebook"], notebook_id)
+        return [
+            {"share_id": r[0], "kind": r[1], "target": r[2], "user_id": r[3], "username": r[4], "role": r[5]}
+            for r in (rows[0] if rows else [])
+        ]
+
+    def get_share(self, share_id: int) -> dict | None:
+        if not len(result := self._execute(docs.document_shares["get"], share_id)):
+            return None
+        return dict(zip(self.SHARE_FIELDS, result[0][0]))
+
+    def save_share(self, notebook_id: int, kind: str, target: str, user_id: int, role: str, shared_by: int) -> int:
+        r"shares the target with the user, or changes the role it is shared with; returns the share's id"
+        return self._execute(
+            docs.document_shares["upsert"], notebook_id, kind, target, user_id, role, shared_by
+        )[0][0][0]
+
+    def update_share_role(self, share_id: int, role: str) -> bool:
+        return bool(len(self._execute(docs.document_shares["update_role"], role, share_id)))
+
+    def update_share_target(self, share_id: int, target: str) -> None:
+        self._execute(docs.document_shares["update_target"], target, share_id)
+
+    def delete_share(self, share_id: int) -> bool:
+        return bool(len(self._execute(docs.document_shares["delete"], share_id)))
+
+    def count_notebook_shares(self, notebook_id: int) -> int:
+        return int(self._execute(docs.document_shares["count_for_notebook"], notebook_id)[0][0][0])
+
+    def share_digest(self, user_id: int) -> str:
+        rows = self._execute(docs.document_shares["digest"], user_id, user_id, user_id, user_id)
+        return (rows[0][0][0] or "") if rows and rows[0] else ""
+
+    def get_notebook_owner(self, notebook_id: int) -> int | None:
+        if len(result := self._execute(docs.shared_notebooks["owner"], notebook_id)):
+            return result[0][0][0]
+        return None
+
+    def get_any_notebook_meta(self, notebook_id: int) -> tuple | None:
+        r"returns meta_content, meta_version of any user's notebook (the folders of a shared notebook)"
+        if len(result := self._execute(docs.shared_notebooks["meta"], notebook_id)):
+            return result[0][0]
+        return None
+
+    def get_username(self, user_id: int) -> str | None:
+        if len(result := self._execute(docs.shared_notebooks["username"], user_id)):
+            return result[0][0][0]
+        return None
+
     # THESE ARE TEMPORARY THINGS!!!!!!!
     # START
     def create_notebook(self, user_id, notebook):
@@ -346,6 +407,7 @@ class DbClient:
     def delete_user_content(self, user_id: int):
         delete_notebook = {"sqlite3": "DELETE FROM notebooks WHERE user_id=(?)"}
         self._execute(delete_notebook, user_id)
+        self._execute(docs.document_shares["delete_for_user"], user_id, user_id)
         self._execute(docs.notebook_documents["delete_for_user"], user_id)
         self._execute(docs.notebook_crons["delete_for_user"], user_id)
         self._execute(docs.notebook_cron_log["delete_for_user"], user_id)

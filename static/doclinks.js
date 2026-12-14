@@ -102,12 +102,14 @@ function documentHtmlToStore(tab=getActiveTab(), name=getDocumentName(), html=ge
 		id = tab.docId || documentIdOf(tab.savedName || name);
 	}
 	id ||= newDocumentId();
+	// a shared document (sharing.js): its folds stay on this device, and only its owner and authors become its authors
+	const live = typeof isLiveDocument === "function" && isLiveDocument(tab?.savedName || name);
 	if ( tab ) {
 		tab.docId = id;
 		tab.meta ??= {};
-		stampAuthorship(tab.meta); // workspace.js
+		if ( !live || canEditDocument(tab.savedName || name) ) { stampAuthorship(tab.meta) } // workspace.js
 	}
-	if ( !documentFoldsSaved() ) { html = withoutFolds(html) } // folding.js
+	if ( !documentFoldsSaved() || live ) { html = withoutFolds(html) } // folding.js
 	html = documentContentToStore(tab, html); // encrypted with its password (lockeddocs.js)
 	return withDocumentId(html, id, tab?.meta ?? (documentExists(name) ? splitDocumentId(docGet(name)).meta : {}));
 }
@@ -142,15 +144,30 @@ function insertDocumentLink(name, text){
 }
 
 function withoutDocumentLinks(html){
-	// an exported document is read outside of the app, where its links to other documents lead nowhere: their text stays
+	// an exported document is read outside of the app, where its links to other documents lead nowhere: their text stays.
+	// A link to a shared document (sharing.js) stays, as a link to the app, where the people it is shared with open it
 	const template = document.createElement("template");
 	template.innerHTML = html;
-	template.content.querySelectorAll("a[data-doc-id]").forEach((link) => link.replaceWith(...link.childNodes));
+	template.content.querySelectorAll("a[data-doc-id]").forEach((link) => {
+		if ( typeof isSharedDocumentId === "function" && isSharedDocumentId(link.dataset.docId) ) {
+			const url = new URL("/", window.location.href);
+			url.searchParams.set(docLinkParam, link.dataset.docId);
+			link.removeAttribute("data-doc-id");
+			link.href = url.href;
+			return;
+		}
+		link.replaceWith(...link.childNodes);
+	});
 	return template.innerHTML;
 }
 
+function documentKeyById(id){
+	// the document with the id: the notebook's, else one shared with the user (sharing.js)
+	return documentNameById(id) ?? (typeof sharedDocumentKeyById === "function" ? sharedDocumentKeyById(id) : null);
+}
+
 function openDocumentById(id){
-	const name = documentNameById(id);
+	const name = documentKeyById(id);
 	if ( name === null ) {
 		informError("The linked document has not been found, it may have been deleted", "", "warning");
 		return false;

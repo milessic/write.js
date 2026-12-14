@@ -75,6 +75,17 @@ The backend is [FastAPI](https://fastapi.tiangolo.com/) with authorization and l
 - a line with comments gets an icon in the margin: red while any comment is unresolved, green when all are resolved
 - comments are saved and synced with the document
 
+## Sharing
+- logged in, a document or a folder is shared with other users (by username or email) from its menu (*Share...*, *Share folder...*) as an **Author** (edits, locks sections, shares it further), a **Commenter** (adds comments) or a **Viewer** (reads); the owner and authors change roles and stop sharing, anyone can *Remove from Shared* what was shared with them
+- what is shared with the user is in the **🌐Shared** folder at the top of the tree: the shared folders with their sub-folders, then the documents shared one by one. A shared document has a blue **s** before its name, for the people it is shared with and for its owner; hovering it shows its **Owner**
+- **live**: the server tells the moment a shared document changes (`/api/shares/events`, server-sent events); it is fetched and merged into the open editor, the caret stays. What is typed is saved and sent a moment later, autosave or not. Changes in different places merge (lines, then words, comments by their ids; handwriting by pages and strokes); both changing the same words opens the conflict resolver
+- **locked sections**: an author locks a heading's section (Contents' menu of the heading, or the tab's menu for the caret's section): only they change it, heading included, the others still comment it. In a handwriting document a page is locked (the Pages' menu); pages get comments too
+- **offline** (or while the server can't be reached) shared documents are read-only
+- password protected documents stay protected: they are shared encrypted, opening one needs its password
+- Export keeps links to shared documents, as links to the app (`?doc={id}`); links to the others are removed as before
+- the server keeps to the roles: viewers can't write, a commenter's change may only add (or resolve their own) comments, a locked section changes only by its locker (`utils/docs/shared_content.py`; a password protected document is encrypted, so for it this is the app's job)
+- shared documents are kept on the device for reading offline, never as the user's own (not in the notebook, a backup or the cloud); logging out removes them
+
 ## Scripting
 - a document with scripts enabled (document menu) gets a **Script** button in the toolbar
 - the Script wizard adds a script button to the text: display name, border and JavaScript code (async, `await` works)
@@ -166,6 +177,12 @@ Settings > Vi mode turns on vi keybindings modeled on Neovim / VSCodeVim:
 - the client (``static/cloudsync.js``) auto-syncs 5 s after the last save, at most once a minute; *Settings > Cloud sync* shows each document's status and has *Resync*
 - a notebook stored as a whole before (``/api/notebooks/notebook``) is moved to documents by the first device that syncs
 - the Notebook Cron jobs and their log are kept apart, in ``notebook_crons`` and ``notebook_cron_log`` (``/api/notebooks/{id}/crons``), they don't sync with the documents
+
+
+## Sharing (server)
+- ``routers/shares.py`` (``/api/shares``), table ``document_shares``: a document (its uuid) or a folder (its path in the owner's meta) of a notebook, shared with a user with a role; a folder share covers its sub-folders, as the owner's synced folders have them
+- a shared document stays in the owner's notebook: writes go to it against its version (``409`` on a stale one) and are checked against the writer's role (``403``)
+- ``/api/shares/events`` streams the user's manifest (what is shared with them and by them, with versions) whenever it may have changed; the stream ends every 25 seconds (a server restart waits for open streams) and the browser opens it again
 
 
 ## Localizations

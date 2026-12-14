@@ -118,6 +118,8 @@
 	<div class="editor-area">
 	<div class="tab-bar" id="tab-bar">
 		<span class="tab-grip" id="tab-grip" draggable="true" title="Drag to dock; drop on the toolbar's left or right to share a row, or its center to stack; right-click for options" aria-hidden="true">⋮⋮</span>
+		<!-- Settings > Editor > Opened documents: Hamburger shows the opened documents as a tray under this button (workspace.js) -->
+		<button class="small-btn tabs-tray-btn" id="tabs-tray-btn" title="Opened documents" aria-label="Opened documents" aria-haspopup="true" aria-expanded="false" aria-controls="tabs"><span aria-hidden="true">☰</span><span class="tabs-tray-label" id="tabs-tray-label"></span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 		<div class="tabs" id="tabs" role="tablist" aria-label="Opened documents"></div>
 		<button class="small-btn split-btn" id="split-btn" title="Split editor (Ctrl+\)" aria-label="Split editor">◫</button>
 	</div>
@@ -127,6 +129,9 @@
 			<div class="toolbar-bar" role="toolbar" aria-label="Formatting">
 				<!-- dragged to another side of the editors, or right-clicked for options (workspace.js) -->
 				<span class="toolbar-grip" id="toolbar-grip" draggable="true" title="Drag to dock; drop on opened documents' left or right to share a row, or their center to stack; right-click for options" aria-hidden="true">⋮⋮</span>
+				<!-- Opened documents mode Hamburger: the opened documents' ☰ button and tray move here from the tab bar, which
+				     is hidden, so the editors get its room (workspace.js) -->
+				<div class="tabs-tray" id="tabs-tray"></div>
 				<div class="block-select text-tool" id="tb-block-select">
 					<button class="small-btn block-select-btn" title="Text style" aria-label="Text style" aria-haspopup="listbox" aria-expanded="false"><span id="tb-block-label">Text</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 					<div class="menu block-select-menu" role="listbox" aria-label="Text style">
@@ -178,6 +183,13 @@
 				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
 				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
+				<!-- when the toolbar would break into 2 rows, a chain: first the brush, color, width and paper collapse into
+				     Options (further below), then the drawing tools and shapes into Tools, then both are only icons
+				     (fitHandwritingToolbar, handwriting.js) -->
+				<div class="block-select handwriting-tool hw-group" id="tb-hw-tools-group">
+					<button class="small-btn block-select-btn" title="Tools" aria-label="Tools" aria-haspopup="menu" aria-expanded="false"><span class="hw-group-icon" id="tb-hw-tools-icon" aria-hidden="true"></span><span class="hw-group-label">Tools</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
+					<div class="menu block-select-menu hw-group-menu" role="menu" aria-label="Tools"></div>
+				</div>
 				<div class="hw-tools handwriting-tool" role="group" aria-label="Drawing tools">
 					<button class="small-btn hw-tool-btn" data-hw-tool="pan" title="Pan: drag to move the canvas, nothing is drawn (Space or the middle button do it with any tool)" aria-label="Pan" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v1"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="pencil" title="Pencil" aria-label="Pencil" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg></button>
@@ -213,6 +225,10 @@
 					</div>
 				</div>
 				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
+				<div class="block-select handwriting-tool hw-group" id="tb-hw-options-group">
+					<button class="small-btn block-select-btn" title="Options" aria-label="Options" aria-haspopup="menu" aria-expanded="false"><span class="hw-group-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></span><span class="hw-group-label">Options</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
+					<div class="menu block-select-menu hw-group-menu" role="menu" aria-label="Options"></div>
+				</div>
 				<!-- with a selection: the selected strokes' pen (handwriting.js fills it from the tool buttons) -->
 				<div class="block-select handwriting-tool hw-selection-tool" id="tb-hw-brush">
 					<button class="small-btn block-select-btn" title="Brush of the selected strokes" aria-label="Brush of the selection" aria-haspopup="listbox" aria-expanded="false"><span class="hw-brush-icon" id="tb-hw-brush-icon" aria-hidden="true"></span><span class="block-select-caret" aria-hidden="true">▾</span></button>
@@ -237,6 +253,8 @@
 					<button class="small-btn block-select-btn" title="Paper: background, color, page size" aria-label="Paper" aria-haspopup="menu" aria-expanded="false"><span>Paper</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 					<div class="menu block-select-menu hw-paper-menu" id="tb-hw-paper-menu" role="menu" aria-label="Paper"></div>
 				</div>
+				<!-- without the top bar (Settings > Editor > Top navigation bar): Save and the menu move here (script.js) -->
+				<div class="toolbar-end" id="toolbar-end"></div>
 </div>
 		</div>
 		<!-- a handwriting document's view: its pages, the zoom and Realign pen, floating at the editors' bottom left
@@ -345,6 +363,7 @@
     <script type="text/after-docstore" src="{{ static_url('scriptapi.js') }}"></script>
     <script type="text/after-docstore" src="{{ static_url('scripting.js') }}"></script>
     <script type="text/after-docstore" src="{{ static_url('handwriting.js') }}"></script>
+    <script type="text/after-docstore" src="{{ static_url('sharemerge.js') }}"></script>
     <script type="text/after-docstore" src="{{ static_url('secrets.js') }}"></script>
     <script type="text/after-docstore" src="{{ static_url('cron.js') }}"></script>
 	{% if is_authenticated %}
@@ -353,6 +372,8 @@
 	{% else %}
     	<script type="text/after-docstore" src="{{ static_url('script2.js') }}"></script>
 	{% endif %}
+    <!-- after the cloud sync: sharing with other users (logged in), else it forgets what was shared -->
+    <script type="text/after-docstore" src="{{ static_url('sharing.js') }}"></script>
 </body>
 </html>
 

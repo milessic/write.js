@@ -22,6 +22,7 @@ def app(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
+		localStorage.setItem("__topBar__", "1"); // the top bar with the name field (off by default)
 		storageSet("__doc__first", "<div>first text</div>");
 		storageSet("__doc__second", "<div>second text</div>");
 		localStorage.setItem("__lastOpened__", "first");

@@ -7,6 +7,8 @@ const autosaveKey = "__autosave__"; // "1" when documents are saved as they are 
 const spellcheckKey = "__spellcheck__"; // "0" when the browser's spell check is off in the editors (Settings), goes with the notebook
 const focusModeKey = "__focusMode__"; // "editors" when focus mode shows every opened tab, else only the focused document (Settings), goes with the notebook
 const formattingBarKey = "__formattingBar__"; // "0" when the formatting toolbar is hidden (Settings), goes with the notebook
+const openedDocsModeKey = "__openedDocsMode__"; // {desktop, handheld}: "tabs" or "hamburger", how the opened documents are shown (Settings, workspace.js), goes with the notebook
+const topBarKey = "__topBar__"; // "1" when the top navigation bar is shown, else Save and the menu are on the toolbar (Settings), goes with the notebook
 const headingBreaksKey = "__headingBreaks__"; // "0" disables automatic heading rules (Settings), goes with the notebook
 const headingBreakLevelsKey = "__headingBreakLevels__"; // comma-separated heading tags, H1 by default
 const syncPendingKey = "__syncPending__"; // set while there are changes that couldn't reach the cloud (offline)
@@ -161,7 +163,7 @@ document.getElementById("save-btn").addEventListener("click", saveDocumentToLoca
 document.getElementById("open-doc-btn").addEventListener("click", () => showFileTree());
 document.getElementById("toc-btn").addEventListener("click", () => openTableOfContents()); // toc.js
 document.getElementById("import-doc-btn").addEventListener("click", importDocument);
-applyFormattingBarSetting();
+applyFormattingBarSetting(); // also places Save and the menu (applyTopBarSetting)
 document.getElementById("focus-mode-btn").addEventListener("click", () => toggleFocusMode(true));
 // the document window's x closes the window (docwindow.js)
 document.getElementById("focus-exit-btn").addEventListener("click", () => isDocWindow ? closeDocWindow() : toggleFocusMode(false));
@@ -439,6 +441,13 @@ function createSettingsModal(){
 		<label class="check"><input id="setting-spellcheck" type="checkbox"${spellcheckEnabled() ? " checked" : ""}>Spell check</label>
 		<label class="check"><input id="setting-formatting-bar" type="checkbox"${formattingBarEnabled() ? " checked" : ""}>Formatting toolbar</label>
 		<p class="muted small">The bar with text styles, lists and the like above the editors; turned off, the keyboard shortcuts still format.</p>
+		<div class="opened-docs-setting">Opened documents mode:
+			${["desktop", "handheld"].map(device => `<div>${device === "desktop" ? "Desktop" : "Handheld"}:
+				${["tabs", "hamburger"].map(mode => `<label class="check"><input type="radio" name="setting-opened-docs-${device}" value="${mode}"${openedDocsMode(device) === mode ? " checked" : ""}>${mode === "tabs" ? "Tabs" : "Hamburger"}</label>`).join("")}</div>`).join("")}
+		</div>
+		<p class="muted small">Tabs shows the opened documents side by side; Hamburger shows a ☰ button with the current document's name, opening the opened documents as a tray. Handheld is a narrow screen (under 1000px), Desktop any wider one.</p>
+		<label class="check"><input id="setting-top-bar" type="checkbox"${topBarEnabled() ? " checked" : ""}>Top navigation bar</label>
+		<p class="muted small">The bar with the document's name, <em>Save</em> and the menu. Turned off, <em>Save</em> and the menu are at the end of the formatting toolbar and the word count is in the bottom right corner. Either way a document is renamed with a right click on it (in Documents, on its tab) and <em>Rename</em>.</p>
 		${lineNumbersSettingsHtml()}
 		<div class="open-links-setting">Open hyperlinks:
 			<label class="check"><input type="radio" name="setting-open-links" value="app"${openLinksInApp() ? " checked" : ""}>In Write.JS</label>
@@ -544,6 +553,20 @@ function createSettingsModal(){
 	document.getElementById("setting-formatting-bar").addEventListener("change", (e) => {
 		if ( !validateUserConsent() ) { e.target.checked = !e.target.checked; return }
 		localStorage.setItem(formattingBarKey, e.target.checked ? "1" : "0");
+		applyFormattingBarSetting();
+		if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() } // the setting goes to the cloud with the notebook
+	});
+	document.querySelectorAll('input[name^="setting-opened-docs-"]').forEach((input) => input.addEventListener("change", (e) => {
+		if ( !validateUserConsent() ) { e.target.checked = false; return }
+		const modes = { desktop: openedDocsMode("desktop"), handheld: openedDocsMode("handheld") };
+		modes[e.target.name.replace("setting-opened-docs-", "")] = e.target.value;
+		localStorage.setItem(openedDocsModeKey, JSON.stringify(modes));
+		applyOpenedDocsMode(); // workspace.js
+		if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() } // the setting goes to the cloud with the notebook
+	}));
+	document.getElementById("setting-top-bar").addEventListener("change", (e) => {
+		if ( !validateUserConsent() ) { e.target.checked = !e.target.checked; return }
+		localStorage.setItem(topBarKey, e.target.checked ? "1" : "0");
 		applyFormattingBarSetting();
 		if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() } // the setting goes to the cloud with the notebook
 	});
@@ -842,7 +865,9 @@ function importDocument(){
 }
 
 function fillDocName(name){
-	document.getElementById("doc-name").value = name;
+	// a shared document's name is its owner's to change (sharing.js)
+	documentNameObject.value = documentLabel(name);
+	documentNameObject.readOnly = isSharedDocKey(name);
 	updateTitle();
 }
 function fillEditorWithHTML(html, append=false){
@@ -888,7 +913,40 @@ function formattingBarEnabled(){
 }
 
 function applyFormattingBarSetting(){
-	document.getElementById("sub-bar").hidden = !formattingBarEnabled();
+	applyTopBarSetting();
+	// without the top bar the toolbar stays for Save and the menu, with Opened documents mode Hamburger for the opened
+	// documents' button (workspace.js); only its tools are hidden
+	const subBar = document.getElementById("sub-bar");
+	subBar.hidden = !formattingBarEnabled() && topBarEnabled() && !document.body.classList.contains("tabs-hamburger");
+	subBar.classList.toggle("tools-hidden", !formattingBarEnabled());
+}
+
+function openedDocsMode(device){
+	// "tabs" (the default) or "hamburger", for "desktop" or "handheld"
+	let modes = {};
+	try { modes = JSON.parse(localStorage.getItem(openedDocsModeKey)) || {} } catch ( err ) { modes = {} }
+	return modes[device] === "hamburger" ? "hamburger" : "tabs";
+}
+
+function topBarEnabled(){
+	// off until turned on
+	return localStorage.getItem(topBarKey) === "1";
+}
+
+function applyTopBarSetting(){
+	// without the top bar: no name field nor document search (a document is renamed from its right-click menu,
+	// workspace.js), Save and the menu at the toolbar's end, the word count as in focus mode (styles.css)
+	const on = topBarEnabled();
+	document.body.classList.toggle("no-topbar", !on);
+	const save = document.getElementById("save-btn");
+	const hamburger = document.getElementById("hamburger-menu");
+	if ( on ) {
+		document.getElementById("doc-name-field").after(save);
+		document.querySelector(".topbar-end").append(hamburger);
+	} else {
+		document.getElementById("toolbar-end").append(save, hamburger);
+	}
+	if ( typeof fitHandwritingToolbar !== "undefined" ) { fitHandwritingToolbar() } // handwriting.js
 }
 
 function spellcheckEnabled(){
@@ -909,6 +967,9 @@ function getDocumentText(withHtml=true){
 
 
 function getDocumentName(){
+	// a document shared with this user is known by its key, its name field shows its owner's name (sharing.js)
+	const tab = typeof getActiveTab === "function" ? getActiveTab() : null;
+	if ( isSharedDocKey(tab?.name) ) { return tab.name }
 	return documentNameObject.value.trim();
 }
 
@@ -936,6 +997,8 @@ function saveDocumentToLocalStorage(){
 	if ( !validateUserConsent() ) { return }
 	let documentNameValue = ''
 	try { 
+		// without the name field (applyTopBarSetting) an untitled document is named here
+		if ( !getDocumentName() && !topBarEnabled() && !promptNameForUntitledDocument() ) { return }
 		documentNameValue = getDocumentName();
 		if ( !validateDocumentName() ){return}
 		if ( !focusedDocumentConsistent("save") ) { return }
@@ -951,15 +1014,32 @@ function saveDocumentToLocalStorage(){
 	// a handwriting document's pen is realigned, as a reload would (handwriting.js)
 	if ( typeof realignHandwriting !== "undefined" && focusedPane?.hw ) { realignHandwriting(focusedPane) }
 	try{
-		createNotification(`Document '${documentNameValue}' saved!`, "info");
+		createNotification(`Document '${documentLabel(documentNameValue)}' saved!`, "info");
 	} catch ( err ) {
 		informError("Could not create notification that confirms that document is saved ( document is saved )", err)
 	}
 }
 
+function promptNameForUntitledDocument(){
+	// true when the focused document got a name
+	const typed = window.prompt("Document name:", "");
+	if ( typed === null ) { return false }
+	const name = typed.trim();
+	if ( !name ) { return validateDocumentName() }
+	if ( checkIfDocumentNameExists(name) ) {
+		createNotification(`A document named '${name}' already exists!`, "error", notificationTimeoutLong);
+		return false;
+	}
+	documentNameObject.value = name;
+	documentNameObject.dispatchEvent(new Event("input")); // the tab takes the name (workspace.js)
+	updateTitle();
+	return true;
+}
+
 function getDocumentNamesFromLocalStorage(){
 	if ( !validateUserConsent() ) { return }
-	return docNames(); // docstore.js
+	// the notebook's documents: not the ones shared with this user (docstore.js, sharing.js)
+	return docNames().filter(name => !isSharedDocKey(name)); // docstore.js
 }
 
 function checkIfDocumentNameExists(name){
@@ -968,7 +1048,8 @@ function checkIfDocumentNameExists(name){
 }
 
 function performAutoSave(){
-	if (!autosaveEnabled){return}
+	// a shared document is saved (and sent to the others) as it is typed, autosave or not (sharing.js)
+	if ( !autosaveEnabled && !(typeof liveDocumentFocused === "function" && liveDocumentFocused()) ) { return }
 	if ( !validateUserConsent() ) { return }
 	try {
 		if (!validateDocumentName(false)){return};
@@ -1069,7 +1150,7 @@ function closeAllModals(...excludeTitles){
 function openPopups(){
 	// modals, the hamburger menu, the toolbar dropdowns and the context menu (workspace.js) that are open
 	// (not the Script wizard of a tab that isn't shown, scripting.js)
-	return [...document.querySelectorAll(".modal-container:not(.script-window-away), .menu.menu-opened, .block-select-menu.menu-opened")];
+	return [...document.querySelectorAll(".modal-container:not(.script-window-away), .menu.menu-opened, .block-select-menu.menu-opened, .tabs.tray-opened")];
 }
 
 function closeAllPopups(){
@@ -1080,6 +1161,7 @@ function closeAllPopups(){
 	if ( document.getElementById("menu").classList.contains("menu-opened") ) { toggleMenu() } // also brings back the word counter
 	if ( typeof closeDocWindowMenu !== "undefined" ) { closeDocWindowMenu() } // docwindow.js
 	if ( typeof closeDocSearch !== "undefined" ) { closeDocSearch() } // workspace.js
+	if ( typeof closeTabsTray !== "undefined" ) { closeTabsTray() } // workspace.js
 	document.querySelectorAll(".block-select-menu.menu-opened").forEach((menu) => {
 		menu.classList.remove("menu-opened");
 		menu.closest(".block-select")?.querySelector(".block-select-btn")?.setAttribute("aria-expanded", "false");
@@ -1206,7 +1288,7 @@ function emptyLine(){
 function exportMarkdown(){
 	try {
 		if (!validateDocumentName()){return}
-		const docName = getDocumentName();
+		const docName = documentLabel(getDocumentName());
 		const mdContent = getContentAsMarkdown(withoutScripts(withoutDocumentLinks(getDocumentText()))); // doclinks.js, scripting.js
 		const blob = new Blob([mdContent], { type: "text"});
 		const link = document.createElement("a");
@@ -1488,7 +1570,7 @@ function simulateEnter() {
 function isDeviceOnlyKey(key){
 	// state of this device that never goes to the cloud or a notebook backup
 	// (the workspace.js keys are looked up on call, that file loads after this one)
-	return [userLoggedInKey, syncPendingKey, syncBaseKey, cloudSyncKey, viModeKey, viEscButtonKey, viHistoryKey, openedTabsKey, openedEditorsKey, tocSplitKey, treeWidthKey, treeWidthMobileKey, treeHeightKey, treePinnedKey, layoutKey, tocWidthKey, tocHeightKey, docPositionsKey, tocFoldsKey, cronExecutorKey, cronLastTickKey, cronLocalKey, scriptSecretsKey, "__caretTrace__", "__caretTraceLog__",
+	return [userLoggedInKey, syncPendingKey, syncBaseKey, cloudSyncKey, sharedStateKey, viModeKey, viEscButtonKey, viHistoryKey, openedTabsKey, openedEditorsKey, tocSplitKey, treeWidthKey, treeWidthMobileKey, treeHeightKey, treePinnedKey, layoutKey, tocWidthKey, tocHeightKey, docPositionsKey, tocFoldsKey, cronExecutorKey, cronLastTickKey, cronLocalKey, scriptSecretsKey, "__caretTrace__", "__caretTraceLog__",
 		"__handwritingZoom__", "__handwritingPressure__", "__handwritingDebug__"].includes(key); // the caret trace: carettrace.js; handwriting.js
 }
 
@@ -1586,8 +1668,8 @@ function resolveSyncConflicts(conflicts, sourceLabel, fromCloud, onResolved=null
 	<p class="sync-review-count muted small">You have ${conflicts.length + 1} document(s) to review</p>`);
 	const modal = document.getElementById("modal");
 	modal.classList.add("sync-compare-modal");
-	modal.querySelector(".sync-compare-info").textContent =
-		`'${name}' was changed on this device and ${fromCloud ? "in the cloud since the last sync" : "differs from the backup"}. Pick the version to keep.`;
+	modal.querySelector(".sync-compare-info").textContent = conflict.info ||
+		`'${documentLabel(name)}' was changed on this device and ${fromCloud ? "in the cloud since the last sync" : "differs from the backup"}. Pick the version to keep.`;
 	const views = modal.querySelectorAll(".compare-view");
 	const diff = renderLineDiff(views[0], views[1], splitDocumentId(local).html, splitDocumentId(remote).html);
 	const summary = modal.querySelector(".diff-summary");
@@ -1606,8 +1688,9 @@ function resolveSyncConflicts(conflicts, sourceLabel, fromCloud, onResolved=null
 			storageSet(key, remote);
 			reloadDocumentTabs(name, true);
 		} else if ( pick === "both" ) {
-			let copyName = `${name} (${sourceLabel.toLowerCase()})`;
-			for ( let i = 2; documentExists(copyName); i++ ) { copyName = `${name} (${sourceLabel.toLowerCase()} ${i})` }
+			// (a shared document's copy is this user's, named after it: documentLabel, docstore.js)
+			let copyName = `${documentLabel(name)} (${sourceLabel.toLowerCase()})`;
+			for ( let i = 2; documentExists(copyName); i++ ) { copyName = `${documentLabel(name)} (${sourceLabel.toLowerCase()} ${i})` }
 			docSet(copyName, withDocumentId(remote, newDocumentId()));
 			const folder = folderOfDocument(name);
 			if ( folder ) { assignDocumentFolder(copyName, folder) }
@@ -2590,7 +2673,7 @@ function validateUserConsent(showMessage=true){
 
 function updateTitle(){
 	// updates title due with document name
-	const docName = getDocumentName();
+	const docName = documentLabel(getDocumentName());
 	let newName = new String();
 	if  ( docName ) {
 		newName = docName + " - " + baseTitle;

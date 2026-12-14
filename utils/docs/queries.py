@@ -357,3 +357,82 @@ user_script_secrets = {
     "delete": {"sqlite3": "DELETE FROM user_script_secrets WHERE user_id = ? AND name = ? RETURNING name"},
     "delete_for_user": {"sqlite3": "DELETE FROM user_script_secrets WHERE user_id = ?"},
 }
+
+# SHARING (routers/shares.py, static/sharing.js)
+# A document or a folder of a notebook shared with another user, as an "author" (edits), a "commenter" (adds comments)
+# or a "viewer" (reads). target is the document's uuid, or the folder's path in the owner's notebook (its meta's folders);
+# a folder share covers the documents of the folder and of its sub-folders. shared_by is who shared it: the owner, or an
+# author of the document or the folder.
+create_table_document_shares = {
+    "sqlite3": """
+    CREATE TABLE IF NOT EXISTS document_shares (
+        share_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        notebook_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        target TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        shared_by INTEGER NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (notebook_id, kind, target, user_id),
+        FOREIGN KEY (notebook_id) REFERENCES user_notebooks(notebook_id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    );
+    """
+}
+
+create_index_document_shares_user = {
+    "sqlite3": "CREATE INDEX IF NOT EXISTS idx_document_shares_user ON document_shares(user_id)"
+}
+
+create_index_document_shares_notebook = {
+    "sqlite3": "CREATE INDEX IF NOT EXISTS idx_document_shares_notebook ON document_shares(notebook_id)"
+}
+
+document_shares = {
+    # what is shared with the user, with the owner of each notebook
+    "list_for_user": {
+        "sqlite3": """SELECT s.share_id, s.notebook_id, s.kind, s.target, s.role, n.user_id, u.username
+        FROM document_shares s JOIN user_notebooks n ON n.notebook_id = s.notebook_id JOIN users u ON u.user_id = n.user_id
+        WHERE s.user_id = ? ORDER BY s.share_id"""
+    },
+    "list_for_notebook": {
+        "sqlite3": """SELECT s.share_id, s.kind, s.target, s.user_id, u.username, s.role FROM document_shares s
+        JOIN users u ON u.user_id = s.user_id WHERE s.notebook_id = ? ORDER BY s.share_id"""
+    },
+    "get": {
+        "sqlite3": "SELECT share_id, notebook_id, kind, target, user_id, role, shared_by FROM document_shares WHERE share_id = ?"
+    },
+    "upsert": {
+        "sqlite3": """INSERT INTO document_shares (notebook_id, kind, target, user_id, role, shared_by) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (notebook_id, kind, target, user_id) DO UPDATE SET role = excluded.role RETURNING share_id"""
+    },
+    "update_role": {"sqlite3": "UPDATE document_shares SET role = ? WHERE share_id = ? RETURNING share_id"},
+    "update_target": {"sqlite3": "UPDATE OR REPLACE document_shares SET target = ? WHERE share_id = ?"},
+    "delete": {"sqlite3": "DELETE FROM document_shares WHERE share_id = ? RETURNING share_id"},
+    "count_for_notebook": {"sqlite3": "SELECT COUNT(*) FROM document_shares WHERE notebook_id = ?"},
+    "delete_for_user": {
+        "sqlite3": """DELETE FROM document_shares WHERE user_id = ? OR notebook_id IN
+        (SELECT notebook_id FROM user_notebooks WHERE user_id = ?)"""
+    },
+    # changes whenever anything the user shares or is shared with changes: a share, a document's version (versions only
+    # grow) or a notebook's meta (its folders). Polled by the live updates (/api/shares/events)
+    "digest": {
+        "sqlite3": """SELECT group_concat(x, '|') FROM (
+            SELECT 's' || share_id || ':' || role || ':' || target AS x FROM document_shares
+            WHERE user_id = ? OR notebook_id IN (SELECT notebook_id FROM user_notebooks WHERE user_id = ?)
+            UNION ALL
+            SELECT 'n' || n.notebook_id || ':' || n.meta_version || ':' ||
+                (SELECT COALESCE(SUM(d.version), 0) || ':' || COUNT(*) FROM notebook_documents d WHERE d.notebook_id = n.notebook_id) AS x
+            FROM user_notebooks n WHERE n.notebook_id IN (SELECT notebook_id FROM document_shares
+                WHERE user_id = ? OR notebook_id IN (SELECT notebook_id FROM user_notebooks WHERE user_id = ?))
+            ORDER BY x
+        )"""
+    },
+}
+
+shared_notebooks = {
+    "owner": {"sqlite3": "SELECT user_id FROM user_notebooks WHERE notebook_id = ?"},
+    "meta": {"sqlite3": "SELECT meta_content, meta_version FROM user_notebooks WHERE notebook_id = ?"},
+    "username": {"sqlite3": "SELECT username FROM users WHERE user_id = ?"},
+}

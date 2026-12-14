@@ -1430,8 +1430,10 @@ def test_undo_is_on_the_phones_first_toolbar_row(app):
 	app.wait_for_timeout(200)
 	mouse_stroke(app, [(40, 40), (120, 60)])
 	undo = app.locator("#tb-hw-undo").bounding_box()
-	first_tool = app.locator('#sub-bar [data-hw-tool="pencil"]').bounding_box()
+	# the tools are collapsed into Tools there (fitHandwritingToolbar)
+	first_tool = app.locator("#tb-hw-tools-group").bounding_box()
 	assert undo["y"] <= first_tool["y"] + 2  # on the first row, before the tools
+	assert undo["x"] < first_tool["x"]
 	assert undo["width"] >= 30
 	app.click("#tb-hw-undo")
 	assert strokes(app) == []

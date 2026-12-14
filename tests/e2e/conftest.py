@@ -75,6 +75,7 @@ def app_page(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
+		localStorage.setItem("__topBar__", "1"); // the top bar with the name field (off by default)
 		localStorage.setItem("__viMode__", "1");
 		storageSet("__doc__test", "<div>test</div>");
 	}""")

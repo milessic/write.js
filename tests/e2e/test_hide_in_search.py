@@ -19,6 +19,7 @@ def app(browser, server):
 	page.evaluate("""(folders) => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
+		localStorage.setItem("__topBar__", "1"); // the top bar with the name field (off by default)
 		for ( const name of ["plan", "notes", "list", "loose"] ) { storageSet("__doc__" + name, `<div>${name}</div>`) }
 		localStorage.setItem("__folders__", folders);
 		localStorage.setItem("__lastOpened__", "loose");

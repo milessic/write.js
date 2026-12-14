@@ -2,8 +2,10 @@
 // A handwriting document has {type: "handwriting"} in its metadata (doclinks.js) and its content is one hidden div
 // whose data-handwriting holds the drawing as JSON (compressed, see handwritingData), so saving, autosave, sync, duplicating and password protection
 // work on it as on any document (they read the editor's innerHTML):
-//   {v: 4, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke]}]}
+//   {v: 4, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke], lock?, comments?}]}
 //   (name: what the user called the page; without one it is "Page 2")
+//   (lock: who locked the page of a shared document, only they draw on it; comments: [{id, by, date, text, resolved}],
+//   see sharing.js)
 //   (v2 "pageless" documents, {paper, strokes}, open as Infinite with one page)
 //   stroke: {t: tool, c: "ink" | "#rrggbb", w: width multiplier, p: [[x, y, pressure], ...]}, x and y in the page's px
 //            (stored as a string, see encodePoints)
@@ -25,6 +27,7 @@ const handwritingNewPaperKey = "__handwritingNewPaper__"; // the paper last pick
 const handwritingPageViewKey = "__handwritingPageView__"; // "stacked" or "single"
 const handwritingPressureKey = "__handwritingPressure__"; // the pen's pressure calibration (this device only)
 const handwritingWheelKey = "__handwritingWheel__"; // the mouse wheel over a canvas: "scroll" or "zoom"
+const handwritingPenOnlyKey = "__handwritingPenOnly__"; // "1": only a pen draws, fingers scroll; "0": fingers draw too (this device only)
 const handwritingZoomRange = [0.25, 4];
 const handwritingZoomKey = "__handwritingZoom__"; // each document's zoom, by its id (this device only)
 const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
@@ -59,6 +62,7 @@ const handwritingPx = 96 / 25.4; // CSS px in a mm
 const handwritingPageGap = 24;
 const handwritingThumbWidth = 96;
 let handwritingPenSeen = false;
+let handwritingPenOnlyHinted = false; // the "only a pen draws" hint, shown once a session
 let handwritingPagesSignature = null;
 let handwritingPagesStructure = null;
 let handwritingSpaceHeld = false; // Space down over a handwriting document: dragging pans
@@ -256,10 +260,18 @@ function readHandwriting(editor){
 	// {paper, pages: [{id, strokes}]}
 	const parsed = parseHandwritingData(editor.querySelector("[data-handwriting]")?.dataset.handwriting);
 	const paper = normalizePaper(parsed.paper);
-	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), name: cleanPageName(p?.name), strokes: cleanStrokes(p?.strokes) }));
+	const pages = (Array.isArray(parsed.pages) ? parsed.pages : []).map(p => ({ id: String(p?.id || newPageId()), name: cleanPageName(p?.name), strokes: cleanStrokes(p?.strokes), ...pageSharing(p) }));
 	// strokes drawn before it had pages (pageless) go on the first page
 	if ( !pages.length ) { pages.push({ id: newPageId(), strokes: cleanStrokes(parsed.strokes) }) }
 	return { paper, pages };
+}
+
+function pageSharing(page){
+	// what a page of a shared document has besides its drawing: its lock and its comments (sharing.js)
+	const extra = {};
+	if ( typeof page?.lock === "string" && page.lock ) { extra.lock = page.lock }
+	if ( Array.isArray(page?.comments) && page.comments.length ) { extra.comments = page.comments }
+	return extra;
 }
 
 function handwritingJson(doc){
@@ -268,7 +280,7 @@ function handwritingJson(doc){
 		const p = encodedPoints(stroke);
 		return t === "shape" ? { t, k, c, w, p, ...(f ? { f } : {}), ...(r ? { r } : {}) } : { t, c, w, p };
 	});
-	return JSON.stringify({ v: 4, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes) })) });
+	return JSON.stringify({ v: 4, paper: doc.paper, pages: doc.pages.map(page => ({ id: page.id, ...(page.name ? { name: page.name } : {}), strokes: strokes(page.strokes), ...pageSharing(page) })) });
 }
 
 function handwritingHtml(doc){
@@ -645,6 +657,8 @@ function buildHandwritingSurface(pane, hw){
 	surface.addEventListener("pointermove", (e) => handwritingPointerMove(pane, e));
 	surface.addEventListener("pointerup", (e) => handwritingPointerUp(pane, e));
 	surface.addEventListener("pointercancel", (e) => handwritingPointerUp(pane, e, true));
+	// the pen out of its hover range (or off the canvas): its preview goes
+	surface.addEventListener("pointerleave", (e) => { if ( e.pointerType === "pen" ) { clearPenHover(pane) } });
 	surface.addEventListener("keydown", (e) => handwritingKeydown(pane, e));
 	surface.addEventListener("wheel", (e) => handwritingWheel(pane, e), { passive: false });
 	// the surface clips, it never scrolls itself: an offset of its own (Safari scrolls an overflow: hidden element
@@ -669,7 +683,8 @@ function buildHandwritingSurface(pane, hw){
 	surface.addEventListener("contextmenu", (e) => {
 		e.preventDefault();
 		e.stopPropagation();
-		if ( e.pointerType === "touch" ) { return }
+		// a pen's barrel button erases (handwritingPointerDown), it doesn't open the circle
+		if ( e.pointerType === "touch" || e.pointerType === "pen" ) { return }
 		// a shape being drawn, or Ctrl + click on macOS with a shape tool (drawing from the middle)
 		if ( hw.current || (e.ctrlKey && e.button === 0 && isShapeTool(handwritingState.tool)) ) { return }
 		openHandwritingRadial(pane, e.clientX, e.clientY);
@@ -719,7 +734,7 @@ function realignHandwriting(pane=focusedPane, notify=false, auto=false){
 		// by hand: whatever was going on lets go (a Space or a pen the browser lost track of)
 		if ( hw.selecting || hw.moving ) { finishSelecting(pane, true) }
 		if ( hw.current || hw.erasing ) { cancelHandwritingStroke(pane) }
-		Object.assign(hw, { pointerId: null, dragPan: null, panning: null, gestureZoom: null, debugAt: null });
+		Object.assign(hw, { pointerId: null, dragPan: null, panning: null, gestureZoom: null, debugAt: null, hover: null });
 		hw.touches.clear();
 		setSpaceHeld(false);
 	}
@@ -763,6 +778,7 @@ function layoutHandwriting(pane){
 		hw.surface.style.minHeight = bottom ? `${Math.ceil(bottom + hw.scroll.clientHeight / 2)}px` : "";
 		hw.pagesLayer.replaceChildren();
 		placeHandwritingCanvas(pane);
+		if ( typeof schedulePresenceRender === "function" ) { schedulePresenceRender() }
 		return;
 	}
 	const size = pageSize(paper);
@@ -791,6 +807,7 @@ function layoutHandwriting(pane){
 	});
 	hw.pagesLayer.replaceChildren(...sheets);
 	placeHandwritingCanvas(pane);
+	if ( typeof schedulePresenceRender === "function" ) { schedulePresenceRender() } // the others' pointers (sharing.js)
 }
 
 function unscrollSurface(hw){
@@ -932,6 +949,7 @@ function drawLiveStroke(pane){
 	const hw = pane.hw;
 	const ctx = viewContext(hw.live, hw.view);
 	if ( hw.debugAt && handwritingDebugOn() ) { drawDebugCrosshair(ctx, hw) }
+	if ( hw.hover && !hw.current ) { drawPenHover(ctx, hw) }
 	if ( hw.selecting || hw.selection ) { drawSelection(ctx, hw) }
 	if ( !hw.current || !hw.currentPage ) { return }
 	enterPage(ctx, hw, hw.currentPage);
@@ -1371,6 +1389,67 @@ function setHandwritingWheelMode(mode){
 	try { if ( validateUserConsent() ) { localStorage.setItem(handwritingWheelKey, mode === "zoom" ? "zoom" : "scroll") } } catch ( err ) {}
 }
 
+// fingers on a canvas (Settings > Handwriting): with "only a pen draws" they always scroll and zoom; without it a
+// finger draws until a pen has been used (then it's a resting palm). Unset: on for a touch-first device (a tablet)
+function handwritingPenOnly(){
+	try {
+		const saved = localStorage.getItem(handwritingPenOnlyKey);
+		if ( saved === "1" || saved === "0" ) { return saved === "1" }
+	} catch ( err ) {}
+	return handwritingTouchDevice();
+}
+
+function handwritingTouchDevice(){
+	try { return window.matchMedia("(pointer: coarse)").matches && navigator.maxTouchPoints > 0 } catch ( err ) { return false }
+}
+
+function setHandwritingPenOnly(on){
+	try { if ( validateUserConsent() ) { localStorage.setItem(handwritingPenOnlyKey, on ? "1" : "0") } } catch ( err ) {}
+}
+
+// a pen hovering above the screen (Apple Pencil on M2+ iPad Pro, Wacom, USI / S Pen): where it will draw, as wide
+// as the tool draws (the eraser: its circle)
+function notePenHover(pane, e){
+	const hw = pane.hw;
+	const at = surfacePoint(pane, e);
+	const eraser = Boolean(e.buttons & 32) || handwritingState.tool === "eraser";
+	hw.hover = { at, eraser };
+	scheduleLiveStroke(pane);
+}
+
+function clearPenHover(pane){
+	const hw = pane.hw;
+	if ( !hw?.hover ) { return }
+	hw.hover = null;
+	scheduleLiveStroke(pane);
+}
+
+function drawPenHover(ctx, hw){
+	const { at, eraser } = hw.hover;
+	const tool = handwritingState.tool;
+	let radius, color;
+	if ( eraser ) {
+		radius = handwritingEraserRadius;
+		color = "#777";
+	} else if ( tool in handwritingTools ) {
+		const page = pageAt(hw, at);
+		if ( !page ) { return }
+		radius = Math.max(2, strokeRadius({ t: tool, w: handwritingWidths[handwritingState.widths[tool]] }, 0.5) * page.scale);
+		const c = handwritingState.colors[tool];
+		color = c === "ink" ? paperColors(hw).ink : c;
+	} else {
+		return;
+	}
+	ctx.save();
+	ctx.globalAlpha = 0.7;
+	ctx.strokeStyle = color;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.arc(at[0], at[1], radius, 0, Math.PI * 2);
+	ctx.stroke();
+	ctx.restore();
+}
+
 function capturePointer(el, id){
 	// the stroke goes on outside the canvas; a pointer already gone can't be captured
 	try { el.setPointerCapture(id) } catch ( err ) {}
@@ -1386,6 +1465,7 @@ function handwritingPointerDown(pane, e){
 	const panButton = e.pointerType !== "touch" && (e.button === 0 || e.button === 1) && (panning || e.button === 1);
 	if ( e.pointerType === "mouse" && e.button !== 0 && e.button !== 5 && !panButton ) { return }
 	if ( pane !== focusedPane ) { focusPane(pane) }
+	hw.hover = null;
 	hw.surface.focus({ preventScroll: true });
 	if ( hw.surface.scrollTop || hw.surface.scrollLeft || handwritingViewStale(hw) ) { placeHandwritingCanvas(pane) }
 	if ( panButton ) {
@@ -1399,8 +1479,14 @@ function handwritingPointerDown(pane, e){
 	if ( e.pointerType === "pen" ) { handwritingPenSeen = true }
 	if ( e.pointerType === "touch" ) {
 		hw.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		// two fingers, a finger once a pen has been used (a resting palm) or with the Pan tool: scrolling
-		if ( hw.touches.size > 1 || handwritingPenSeen || handwritingState.tool === "pan" ) {
+		// two fingers, a finger with "only a pen draws", once a pen has been used (a resting palm) or with the Pan
+		// tool: scrolling
+		const penOnly = handwritingPenOnly();
+		if ( hw.touches.size > 1 || penOnly || handwritingPenSeen || handwritingState.tool === "pan" ) {
+			if ( penOnly && !handwritingPenSeen && !handwritingPenOnlyHinted && hw.touches.size === 1 && handwritingState.tool !== "pan" ) {
+				handwritingPenOnlyHinted = true;
+				createNotification("Only a pen draws here: fingers scroll and zoom. Change it in Settings > Handwriting.", "info", notificationTimeoutShort);
+			}
 			cancelHandwritingStroke(pane);
 			hw.panning = true;
 			capturePointer(hw.surface, e.pointerId);
@@ -1413,12 +1499,24 @@ function handwritingPointerDown(pane, e){
 	const page = pageAt(hw, at);
 	// between the pages: nothing to draw on
 	if ( !page ) { return }
+	// a shared document only read, or a page locked by another (sharing.js): a drag moves the canvas
+	const refused = handwritingReadOnly(pane) ? "" : pageLockedForMe(page) ? `Page locked by ${page.lock}` : null;
+	if ( refused !== null ) {
+		if ( refused ) { createNotification(refused, "warning", notificationTimeoutShort) }
+		if ( e.pointerType === "touch" ) { return }
+		e.preventDefault();
+		capturePointer(hw.surface, e.pointerId);
+		hw.dragPan = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+		hw.surface.classList.add("panning");
+		return;
+	}
 	e.preventDefault();
 	capturePointer(hw.surface, e.pointerId);
 	hw.pointerId = e.pointerId;
 	setCurrentPage(hw, hw.doc.pages.indexOf(page));
-	// the pen's eraser end, or its eraser button
-	if ( handwritingState.tool === "eraser" || (e.buttons & 32) || e.button === 5 ) {
+	// the pen's eraser end, its eraser button or its barrel button (reported as the right button)
+	const penButton = e.pointerType === "pen" && (e.button === 2 || (e.buttons & 2));
+	if ( handwritingState.tool === "eraser" || (e.buttons & 32) || e.button === 5 || penButton ) {
 		hw.erasing = { removed: [], last: at };
 		eraseAt(pane, at, at);
 		return;
@@ -1458,6 +1556,9 @@ function handwritingPointerMove(pane, e){
 			zoomHandwriting(pane, hw.zoom * spreadAfter.distance / spreadBefore.distance, spreadAfter.x, spreadAfter.y);
 		}
 		return;
+	}
+	if ( e.pointerType === "pen" && hw.pointerId == null ) {
+		if ( e.buttons === 0 || e.buttons === 32 ) { notePenHover(pane, e) } else { clearPenHover(pane) }
 	}
 	if ( e.pointerId !== hw.pointerId ) {
 		// over the selection, without a button: it can be dragged
@@ -2024,7 +2125,37 @@ function pointToSegment(p, a, b){
 // changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}},
 // {restyle: [{stroke, from: {t, c, w}, to: {t, c, w}}]}, {rename: {page, from, to}},
 // {pages: [before, after]} (pages added, deleted, cloned, moved) or {paper: [before, after]}
+function handwritingReadOnly(pane){
+	// a shared document the user only reads or comments, or any shared one while offline (sharing.js)
+	return typeof canEditDocument === "function" && !canEditDocument(tabById(pane?.tabId)?.name);
+}
+
+function pageLockedForMe(page){
+	return Boolean(page?.lock) && typeof sharingUser === "function" && page.lock !== sharingUser();
+}
+
+function handwritingChangeRefused(pane, change){
+	// why the user can't make the change, "" when they can
+	if ( handwritingReadOnly(pane) ) { return "This document is read-only" }
+	const hw = pane.hw;
+	const touched = [change.page, change.move?.page, change.rename?.page, ...(change.erase || []).map(e => e.page)];
+	for ( const { stroke } of change.restyle || [] ) { touched.push(hw.doc.pages.find(p => p.strokes.includes(stroke))) }
+	// pages deleted (moving them is fine)
+	if ( change.pages ) { touched.push(...change.pages[0].filter(p => !change.pages[1].includes(p))) }
+	const locked = touched.find(pageLockedForMe);
+	return locked ? `Page locked by ${locked.lock}` : "";
+}
+
 function recordHandwriting(pane, change){
+	const refused = handwritingChangeRefused(pane, change);
+	if ( refused ) {
+		// taken back at once
+		applyHandwritingChange(pane.hw, change, true);
+		layoutHandwriting(pane);
+		drawHandwriting(pane);
+		createNotification(refused, "warning", notificationTimeoutShort);
+		return;
+	}
 	pane.hw.undo.push(change);
 	pane.hw.redo = [];
 	// a stroke added: drawn on its own over the rest (placeHandwritingCanvas)
@@ -2035,7 +2166,8 @@ function recordHandwriting(pane, change){
 function applyHandwritingChange(hw, change, undo){
 	if ( change.add ) {
 		const strokes = change.page.strokes;
-		undo ? strokes.splice(strokes.lastIndexOf(change.add), 1) : strokes.push(change.add);
+		const index = strokes.lastIndexOf(change.add);
+		undo ? (index !== -1 && strokes.splice(index, 1)) : strokes.push(change.add);
 	}
 	if ( change.erase ) {
 		if ( undo ) {
@@ -2065,8 +2197,11 @@ function applyHandwritingChange(hw, change, undo){
 
 function undoHandwriting(pane=focusedPane){
 	const hw = pane?.hw;
-	const change = hw?.undo.pop();
+	const change = hw?.undo.at(-1);
 	if ( !change ) { return false }
+	const refused = handwritingChangeRefused(pane, change);
+	if ( refused ) { createNotification(refused, "warning", notificationTimeoutShort); return false }
+	hw.undo.pop();
 	if ( hw.selection ) { clearSelection(pane) }
 	applyHandwritingChange(hw, change, true);
 	hw.redo.push(change);
@@ -2076,8 +2211,11 @@ function undoHandwriting(pane=focusedPane){
 
 function redoHandwriting(pane=focusedPane){
 	const hw = pane?.hw;
-	const change = hw?.redo.pop();
+	const change = hw?.redo.at(-1);
 	if ( !change ) { return false }
+	const refused = handwritingChangeRefused(pane, change);
+	if ( refused ) { createNotification(refused, "warning", notificationTimeoutShort); return false }
+	hw.redo.pop();
 	if ( hw.selection ) { clearSelection(pane) }
 	applyHandwritingChange(hw, change, false);
 	hw.undo.push(change);
@@ -2107,6 +2245,34 @@ function commitHandwriting(pane){
 		renderTabs();
 		renderPanes();
 	}
+}
+
+function replaceHandwritingDoc(pane, doc){
+	// others' changes merged in (sharing.js): the drawing shows them, the view, the page in view and the undo steps stay
+	// (the pages and strokes kept are the same objects)
+	const hw = pane?.hw;
+	if ( !hw ) { return }
+	if ( hw.selection ) { clearSelection(pane) }
+	const current = hw.doc.pages[hw.pageIndex]?.id;
+	const byId = new Map(hw.doc.pages.map(p => [p.id, p]));
+	hw.doc.pages = doc.pages.map((page) => {
+		const strokes = cleanStrokes(page.strokes);
+		strokes.forEach((stroke) => { if ( !stroke.box ) { strokeBounds(stroke) } });
+		const kept = byId.get(page.id) || { id: page.id };
+		delete kept.lock;
+		delete kept.comments;
+		return Object.assign(kept, { name: cleanPageName(page.name), strokes, ...pageSharing(page) });
+	});
+	if ( !hw.doc.pages.length ) { hw.doc.pages.push({ id: newPageId(), strokes: [] }) }
+	hw.doc.paper = normalizePaper(doc.paper);
+	const index = hw.doc.pages.findIndex(p => p.id === current);
+	if ( index !== -1 ) { hw.pageIndex = index }
+	writeHandwriting(pane.editor, hw.doc);
+	hw.unwritten = false;
+	layoutHandwriting(pane);
+	drawHandwriting(pane);
+	scheduleHandwritingThumbs();
+	renderHandwritingToolbar();
 }
 
 function flushHandwriting(pane=null, autosave=false){
@@ -2528,7 +2694,8 @@ function renderHandwritingPages(){
 	const paper = hw.doc.paper;
 	const colors = paperColors(hw);
 	// the list itself (its pages, their names, the paper), then what is drawn on them
-	const structure = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + (p.name || "")).join();
+	const structure = JSON.stringify(paper) + colors.ink + colors.background + hw.doc.pages.map(p => p.id + ":" + (p.name || "") + ":" + (p.lock || "") + ":" + JSON.stringify(p.comments || [])).join()
+		+ (typeof sharedAccessSignature === "function" ? sharedAccessSignature() : "");
 	const signature = structure + hw.doc.pages.map(p => p.strokes.length + ":" + thumbRevision(p)).join();
 	const lists = document.querySelectorAll("#file-tree .toc-list, #toc-panel .toc-list, #doc-window-toc .toc-list");
 	const shown = [...lists].every(l => l.querySelector(".hw-page-row"));
@@ -2623,6 +2790,7 @@ function pageRow(hw, page, i, thumb){
 	label.className = "tree-label";
 	fillPageLabel(label, page, i);
 	row.append(thumb, label);
+	if ( typeof decoratePageRow === "function" ) { decoratePageRow(row, page) } // its lock and comments (sharing.js)
 	row.addEventListener("click", () => goToPage(i));
 	row.addEventListener("dblclick", (e) => {
 		e.preventDefault();
@@ -2729,6 +2897,7 @@ function pageMenuItems(i, row=null){
 		{ label: "Move down", action: () => movePage(i, i + 1), disabled: i >= count - 1 },
 		null,
 		{ label: "Delete page", danger: true, action: () => deletePage(i), disabled: count < 2 },
+		...(typeof sharedPageMenuItems === "function" ? sharedPageMenuItems(i) : []), // sharing.js
 	];
 }
 
@@ -2815,6 +2984,103 @@ function renderHandwritingToolbar(){
 		document.getElementById("tb-hw-page-label").title = !isSheet(hw.doc.paper) ? "Infinite pages: one at a time" : single ? "One page at a time (Settings > Handwriting)" : "Pages stacked (Settings > Handwriting)";
 	}
 	syncPagesLabels();
+	// the icon of the tool in use on Tools; the toolbar is fitted again only when what it shows changed
+	const icon = document.getElementById("tb-hw-tools-icon");
+	const toolIcon = document.querySelector(`#sub-bar .hw-tools [data-hw-tool="${tool}"] svg`)?.outerHTML
+		|| (String(tool).startsWith("shape-") ? document.getElementById("tb-hw-shapes-icon")?.innerHTML : "") || "";
+	if ( icon && icon.innerHTML !== toolIcon ) { icon.innerHTML = toolIcon }
+	const fitKey = `${shown}|${restyling}`;
+	if ( fitKey !== handwritingToolbarFitKey ) { handwritingToolbarFitKey = fitKey; fitHandwritingToolbar() }
+}
+
+// Tools and Options: the handwriting tools grouped into two dropdowns when, in a row, they would break the toolbar into
+// 2 rows (a narrow screen, or a toolbar sharing its row); back in the row when they fit
+let handwritingToolbarFitKey = "";
+const handwritingToolGroups = {
+	"tb-hw-tools-group": [".hw-tools", "#tb-hw-shapes"],
+	"tb-hw-options-group": ["#tb-hw-brush", "#tb-hw-color", "#tb-hw-width", "#tb-hw-paper"],
+};
+
+function setupHandwritingToolGroups(){
+	const bar = document.getElementById("sub-bar");
+	// each grouped element keeps an empty mark where it goes back to
+	for ( const selectors of Object.values(handwritingToolGroups) ) {
+		for ( const el of selectors.map(s => bar.querySelector(s)).filter(Boolean) ) {
+			const slot = document.createElement("span");
+			slot.className = "hw-group-slot";
+			slot.hidden = true;
+			el.before(slot);
+			el.hwSlot = slot;
+		}
+	}
+	// a tool picked from Tools (or its shapes) closes it
+	const toolsMenu = document.querySelector("#tb-hw-tools-group > .block-select-menu");
+	toolsMenu.addEventListener("click", (e) => {
+		if ( !e.target.closest("[data-hw-tool]") ) { return }
+		toolsMenu.classList.remove("menu-opened");
+		document.querySelector("#tb-hw-tools-group > .block-select-btn").setAttribute("aria-expanded", "false");
+	});
+	// the toolbar's width changes (the window, docking, a side panel): fitted on the next frame, as fitting changes its
+	// height, which the observer would otherwise report back in the same frame
+	let frame = 0;
+	let lastWidth = 0;
+	new ResizeObserver((entries) => {
+		const width = Math.round(entries[0].contentRect.width);
+		if ( width === lastWidth ) { return }
+		lastWidth = width;
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(fitHandwritingToolbar);
+	}).observe(bar);
+}
+
+// the steps of the chain, each one taken only when the toolbar still breaks into 2 rows: 0 all in the row, 1 Options
+// collapsed, 2 Tools collapsed too, 3 both only as icons
+const handwritingGroupSteps = [[], ["tb-hw-options-group"], ["tb-hw-options-group", "tb-hw-tools-group"]];
+
+function setHandwritingToolsGrouped(step){
+	const bar = document.getElementById("sub-bar");
+	const collapsed = handwritingGroupSteps[Math.min(step, 2)];
+	bar.classList.toggle("hw-grouped-tight", step >= 3);
+	for ( const [group, selectors] of Object.entries(handwritingToolGroups) ) {
+		const grouped = collapsed.includes(group);
+		const el = document.getElementById(group);
+		if ( el.classList.contains("hw-collapsed") === grouped ) { continue }
+		el.classList.toggle("hw-collapsed", grouped);
+		const menu = el.querySelector(".block-select-menu");
+		for ( const tool of selectors.map(s => bar.querySelector(s)).filter(Boolean) ) {
+			grouped ? menu.append(tool) : tool.hwSlot.after(tool);
+		}
+		if ( !grouped ) {
+			menu.classList.remove("menu-opened");
+			el.querySelector(".block-select-btn").setAttribute("aria-expanded", "false");
+		}
+	}
+	bar.classList.toggle("hw-grouped", step > 0);
+}
+
+function handwritingToolbarWraps(){
+	// the toolbar's shown items aren't all on the first row
+	const items = [...document.querySelectorAll("#sub-bar .toolbar-bar > *")].filter(el => el.offsetParent !== null && el.offsetWidth);
+	if ( !items.length ) { return false }
+	const firstBottom = Math.min(...items.map(el => el.offsetTop + el.offsetHeight));
+	return items.some(el => el.offsetTop >= firstBottom);
+}
+
+function fitHandwritingToolbar(){
+	const bar = document.getElementById("sub-bar");
+	const toolbar = bar?.querySelector(".toolbar-bar");
+	if ( !toolbar ) { return }
+	// only a handwriting document's toolbar, shown, in a row (beside the editors it is a column)
+	if ( !document.body.classList.contains("handwriting-focused") || bar.hidden || bar.offsetParent === null
+		|| getComputedStyle(toolbar).flexDirection.startsWith("column") ) {
+		setHandwritingToolsGrouped(0);
+		return;
+	}
+	// a chain: all in a row first, then Options collapsed, then Tools too, then both only as icons, until the toolbar
+	// is one row (in one go, nothing is drawn in between)
+	let step = 0;
+	setHandwritingToolsGrouped(step);
+	while ( step < 3 && handwritingToolbarWraps() ) { setHandwritingToolsGrouped(++step) }
 }
 
 function renderBrushMenu(shared){
@@ -3104,6 +3370,8 @@ function handwritingSettingsHtml(){
 			<p class="muted small" id="setting-hw-pressure-reading">Draw on the pad with your pen to try it. The sample above it goes from a light touch (left) to pressing firmly (right).</p>
 			<button type="button" class="btn" id="setting-hw-pressure-reset">Reset calibration</button>
 		</fieldset>
+		<label class="check"><input id="setting-hw-pen-only" type="checkbox"${handwritingPenOnly() ? " checked" : ""}>Only a pen draws; fingers scroll and zoom <span class="muted small">(this device only)</span></label>
+		<p class="muted small">On by default on tablets and phones, so a resting palm doesn't draw. Off: a finger draws until a pen has been used.</p>
 		<label class="check"><input id="setting-hw-debug" type="checkbox"${handwritingDebugOn() ? " checked" : ""}>Show where the pen lands <span class="muted small">(diagnostics, this device only)</span></label>
 		<p class="muted small">A crosshair follows the pen: if the ink lands away from it, report it with <code>handwritingDiagnostics()</code> from the console (it copies the numbers).</p>
 	</div>`;
@@ -3117,6 +3385,7 @@ function sensitivityLabel(value){
 function initHandwritingSettings(){
 	document.querySelectorAll('input[name="setting-hw-page-view"]').forEach(input => input.addEventListener("change", (e) => setHandwritingPageView(e.target.value)));
 	document.querySelectorAll('input[name="setting-hw-wheel"]').forEach(input => input.addEventListener("change", (e) => setHandwritingWheelMode(e.target.value)));
+	document.getElementById("setting-hw-pen-only")?.addEventListener("change", (e) => setHandwritingPenOnly(e.target.checked));
 	document.getElementById("setting-hw-debug")?.addEventListener("change", (e) => {
 		try { e.target.checked ? localStorage.setItem(handwritingDebugKey, "1") : localStorage.removeItem(handwritingDebugKey) } catch ( err ) {}
 		panes.forEach(pane => { if ( pane.hw ) { pane.hw.debugAt = null; drawLiveStroke(pane) } });
@@ -3201,6 +3470,7 @@ function drawPressurePad(pad, tried){
 	}
 }
 
+setupHandwritingToolGroups();
 setupHandwritingToolbar();
 document.getElementById("new-handwriting-btn")?.addEventListener("click", () => createNewHandwritingDocument());
 document.getElementById("file-tree-new-handwriting")?.addEventListener("click", () => createNewHandwritingDocument());

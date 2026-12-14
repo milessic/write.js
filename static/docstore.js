@@ -24,6 +24,30 @@ const docStoreDocs = new Map();
 const docStoreAssumedQuota = 100 * 1024 * 1024; // shown when the browser doesn't tell its limit (docStoreEstimate)
 let docStoreDb = null; // null: localStorage holds the documents
 const docStoreChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("writejs-docs") : null;
+// a document another user shares with this one (sharing.js) is kept here too, for reading it offline, under
+// sharedDocPrefix + {notebook id}:{document id}: never a name a user types. It isn't one of the notebook's documents
+// (getDocumentNamesFromLocalStorage, script.js), a backup's or the cloud's; its name is its owner's (sharedDocLabels)
+const sharedDocPrefix = "\u0001shared:";
+const sharedStateKey = "__shared__"; // what is shared with and by this user, as the server said last (sharing.js), this device only
+const sharedDocLabels = new Map(); // a shared document's key: its name
+
+function isSharedDocKey(name){
+	return typeof name === "string" && name.startsWith(sharedDocPrefix);
+}
+
+function documentLabel(name){
+	// the name to show for a document: a shared one's is its owner's
+	return isSharedDocKey(name) ? (sharedDocLabels.get(name) || "Shared document") : name;
+}
+
+function loadSharedDocLabels(){
+	try {
+		for ( const doc of JSON.parse(localStorage.getItem(sharedStateKey) || "{}").documents || [] ) {
+			sharedDocLabels.set(`${sharedDocPrefix}${doc.notebook_id}:${doc.doc_id}`, doc.name);
+		}
+	} catch ( err ) {}
+}
+loadSharedDocLabels();
 
 // reading and writing
 function docGet(name){
@@ -33,7 +57,10 @@ function docGet(name){
 function docSet(name, html){
 	html = String(html);
 	if ( !docStoreDb ) { localStorage.setItem(docStorePrefix + name, html) } // throws when full, like before
+	const changed = docStoreDocs.get(name) !== html;
 	docStoreDocs.set(name, html);
+	// a shared document goes to the others at once (sharing.js)
+	if ( changed && typeof onDocumentStored === "function" ) { onDocumentStored(name) }
 	if ( docStoreDb ) {
 		// journaled until IndexedDB has it (a document too big for localStorage isn't)
 		try {
@@ -97,7 +124,8 @@ function storageEntries(){
 		if ( key.startsWith(docStorePrefix) || key.startsWith(docStoreRemovedPrefix) ) { continue }
 		entries.push([key, localStorage.getItem(key)]);
 	}
-	for ( const [name, html] of docStoreDocs ) { entries.push([docStorePrefix + name, html]) }
+	// (the documents shared with this user are their owners')
+	for ( const [name, html] of docStoreDocs ) { if ( !isSharedDocKey(name) ) { entries.push([docStorePrefix + name, html]) } }
 	return entries;
 }
 

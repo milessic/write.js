@@ -20,6 +20,19 @@ function commentUser(){
 	return document.body.dataset.user || "Anonymous";
 }
 
+function editorDocumentName(editor){
+	return typeof paneOfEditor === "function" ? tabById(paneOfEditor(editor)?.tabId)?.name : null;
+}
+
+function commentsAllowed(editor){
+	// a shared document's viewers, and anyone while offline, only read its comments (sharing.js)
+	return typeof canCommentDocument !== "function" || canCommentDocument(editorDocumentName(editor));
+}
+
+function editsAllowed(editor){
+	return typeof canEditDocument !== "function" || canEditDocument(editorDocumentName(editor));
+}
+
 function sanitizeCommentText(text){
 	return String(text ?? "")
 		.replace(/\r\n?/g, "\n")
@@ -64,7 +77,7 @@ function newCommentId(){
 
 function addComment(line, text){
 	const clean = sanitizeCommentText(text);
-	if ( !clean ) { return false }
+	if ( !clean || !commentsAllowed(line.closest(".editor")) ) { return false }
 	const comments = lineComments(line);
 	comments.unshift({ id: newCommentId(), by: commentUser(), date: new Date().toISOString(), text: clean, resolved: false });
 	setLineComments(line, comments);
@@ -151,14 +164,19 @@ function commentsView(editor){
 	add.hidden = true;
 	add.addEventListener("mousedown", (e) => e.preventDefault()); // the editor keeps its caret and scroll
 	add.addEventListener("click", () => {
-		if ( commentHover?.editor !== editor || !commentHover.line.isConnected ) { return }
+		if ( commentHover?.editor !== editor || !commentHover.line.isConnected || !commentsAllowed(editor) ) { return }
+		// who only comments leaves the text as it is: loose text can't get a line of its own
+		if ( !editsAllowed(editor) && commentHover.line.nodeType !== Node.ELEMENT_NODE ) {
+			createNotification("This line can't be commented: it isn't a line of its own", "warning", notificationTimeoutShort);
+			return;
+		}
 		const line = wrapCommentLine(commentHover.line);
 		hideCommentAdd();
 		openCommentsPopover(editor, line, true);
 	});
 	// its right click assigns the line an id for the scripts (scripting.js)
 	add.addEventListener("contextmenu", (e) => {
-		if ( commentHover?.editor !== editor || !commentHover.line.isConnected ) { return }
+		if ( commentHover?.editor !== editor || !commentHover.line.isConnected || !editsAllowed(editor) ) { return }
 		openContextMenu(e, elementIdMenuItems(editor, wrapCommentLine(commentHover.line)));
 	});
 	card.append(add);
@@ -251,7 +269,7 @@ function handleCommentsHover(e){
 	}
 	if ( commentsPopover ) { hideCommentAdd(); return }
 	const line = commentLineAt(editor, e.target, e.clientX, e.clientY, false);
-	if ( !line ) { hideCommentAdd(); return }
+	if ( !line || !commentsAllowed(editor) ) { hideCommentAdd(); return }
 	if ( commentHover?.editor === editor && commentHover.line === line ) { return }
 	hideCommentAdd();
 	commentsView(editor);
@@ -297,7 +315,7 @@ function commentItem(line, comment){
 		badge.className = "comment-badge";
 		badge.textContent = "Resolved";
 		meta.append(badge);
-	} else if ( comment.by === commentUser() ) {
+	} else if ( comment.by === commentUser() && commentsAllowed(line.closest(".editor")) ) {
 		const resolve = document.createElement("button");
 		resolve.type = "button";
 		resolve.className = "small-btn comment-resolve";
@@ -341,6 +359,13 @@ function openCommentsPopover(editor, line, focusNew){
 		if ( e.key === "Enter" && (e.ctrlKey || e.metaKey) ) { e.preventDefault(); submit() }
 	});
 	refreshCommentsPopover();
+	if ( !commentsAllowed(editor) ) {
+		// read only: the comments, nothing to add
+		input.hidden = true;
+		el.querySelector(".comments-actions").hidden = true;
+		el.querySelector(".comments-close").focus();
+		return;
+	}
 	if ( focusNew || !lineComments(line).length ) { input.focus() } else { el.querySelector(".comment-add").focus() }
 }
 

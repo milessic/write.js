@@ -54,7 +54,7 @@ function openDocumentWindow(name){
 
 function openDocWindow(){
 	// on load (script.js), instead of the last opened document
-	const name = documentNameById(docWindowId);
+	const name = documentKeyById(docWindowId); // doclinks.js: a shared document too
 	if ( name === null ) {
 		informError("The document has not been found, it may have been deleted", "", "warning");
 		return

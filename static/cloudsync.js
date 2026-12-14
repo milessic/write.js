@@ -215,6 +215,8 @@ async function syncDocuments(state, conflicts){
 			? base.hash !== doc.hash
 			: legacyBase[docPrefix + doc.name] !== hashText(doc.html) ) );
 		const changedThere = !!remote && remote.version !== base?.version;
+		// a shared document is pulled and merged by the live sync (sharing.js): only what it doesn't do goes here
+		if ( doc && remote && !remote.deleted && changedThere && typeof isLiveDocument === "function" && isLiveDocument(doc.name) && sharingOnline() ) { continue }
 
 		if ( !remote ) {
 			if ( doc ) { push.push([doc, 0]) } else { delete state.docs[id] }
@@ -379,6 +381,7 @@ function afterCloudPull(){
 	applyFoldingSettings();
 	applyLineNumbersSetting();
 	applySpellcheckSetting(); // script.js
+	applyFormattingBarSetting(); // script.js, with the top bar
 	loadAutosaveSetting();
 	scheduleToc();
 	applyViMode();

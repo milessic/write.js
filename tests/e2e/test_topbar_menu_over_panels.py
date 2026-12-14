@@ -17,6 +17,7 @@ def app(browser, server):
 	page.evaluate("""() => {
 		localStorage.clear();
 		localStorage.setItem("__userConsent__", "1");
+		localStorage.setItem("__topBar__", "1"); // the top bar with the name field (off by default)
 		localStorage.setItem("__layout__", JSON.stringify({treeSide: "right"}));
 		localStorage.setItem("__treeWidth__", "170");
 		storageSet("__doc__plan", "<div>x</div>");

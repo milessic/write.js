@@ -246,7 +246,8 @@ function renderToc(){
 	// rebuilt only when the headings changed, not on every letter typed elsewhere
 	const keys = tocEntryKeys(headings);
 	const folds = tocFoldsOf(getActiveTab());
-	const signature = levels.join() + checklist + "\n" + headings.map((h, i) => `${h.nodeName}${h.dataset.checked || ""}${isFoldedAway(h) ? "-" : ""}${folds.has(keys[i]) ? "+" : ""} ${tocEntryText(h)}`).join("\n");
+	const signature = levels.join() + checklist + "\n" + headings.map((h, i) => `${h.nodeName}${h.dataset.checked || ""}${isFoldedAway(h) ? "-" : ""}${folds.has(keys[i]) ? "+" : ""}${h.dataset.lockedBy ? "#" + h.dataset.lockedBy : ""} ${tocEntryText(h)}`).join("\n")
+		+ (typeof sharedAccessSignature === "function" ? sharedAccessSignature() : "");
 	tocKeys = keys;
 	// the rows go by index: the same headings in new elements (the document reloaded) keep them
 	tocHeadings = headings;
@@ -305,6 +306,19 @@ function renderToc(){
 			label.className = "tree-label";
 			label.textContent = text || (task ? "Untitled item" : "Untitled heading");
 			row.append(label);
+			if ( !task && heading.dataset.lockedBy ) {
+				// a section locked in a shared document (sharing.js)
+				row.classList.add("toc-locked");
+				row.title += ` (locked by ${heading.dataset.lockedBy})`;
+			}
+			if ( !task && typeof sectionLockMenuItems === "function" ) {
+				row.addEventListener("contextmenu", (e) => {
+					const items = sectionLockMenuItems(heading);
+					if ( !items.length ) { return }
+					e.stopPropagation();
+					openContextMenu(e, [...items, null, ...tocPanelMenuItems()]);
+				});
+			}
 			li.append(row);
 			return li;
 		}));

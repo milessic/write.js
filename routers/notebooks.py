@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from utils.auth.utils import get_access_token
 from utils.controller import controller as c
+from utils.docs.shared_content import WriteRejected, check_write
 
 # Notebooks and their documents, synced document by document (static/cloudsync.js).
 # Every user has a "Default" notebook, created on first use. Writes carry the version the client
@@ -141,8 +142,17 @@ async def save_document(
     notebook_id: int, doc_id: str, payload: SaveDocumentModel, user_id: int = Depends(current_user_id)
 ):
     owned_notebook_meta(notebook_id, user_id)
+    valid_doc_id(doc_id)
+    if payload.base_version and c.db.count_notebook_shares(notebook_id):
+        # a shared notebook: sections others locked stay theirs (routers/shares.py)
+        current = c.db.get_notebook_document(notebook_id, doc_id)
+        if current and not current["deleted"] and current["version"] == payload.base_version:
+            try:
+                check_write(current["content"], payload.content, "owner", c.db.get_username(user_id))
+            except WriteRejected as e:
+                raise HTTPException(403, str(e))
     version = c.db.save_notebook_document(
-        notebook_id, valid_doc_id(doc_id), payload.name, payload.content, payload.base_version
+        notebook_id, doc_id, payload.name, payload.content, payload.base_version
     )
     if version is None:
         return conflict(c.db.get_notebook_document(notebook_id, doc_id))

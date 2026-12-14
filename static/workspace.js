@@ -180,6 +180,15 @@ document.addEventListener("keydown", (e) => {
 });
 
 document.getElementById("split-btn").addEventListener("click", () => splitEditor());
+// Opened documents mode Hamburger: the tabs are a tray under the ☰ button
+document.getElementById("tabs-tray-btn").addEventListener("click", () => tabsContainer.classList.contains("tray-opened") ? closeTabsTray() : openTabsTray());
+// a document picked in the tray closes it, its close button and right-click menu don't
+tabsContainer.addEventListener("click", (e) => { if ( !e.target.closest(".tab-close") && e.target.closest(".tab") ) { closeTabsTray() } });
+document.addEventListener("pointerdown", (e) => {
+	if ( !e.target.closest("#tabs, #tabs-tray-btn, #context-menu") ) { closeTabsTray() }
+}, true);
+window.addEventListener("resize", applyOpenedDocsMode);
+applyOpenedDocsMode();
 document.getElementById("file-tree-new").addEventListener("click", createNewDocument);
 document.getElementById("file-tree-new-folder").addEventListener("click", () => createFolder());
 document.getElementById("file-tree-pin").addEventListener("click", toggleTreePinned);
@@ -569,7 +578,7 @@ function refreshFileTree(force=false){
 	const filter = fileTreeSearch.value.trim().toLowerCase();
 	// autosave calls this on every keystroke, so skip rebuilding an unchanged tree
 	const folders = names === null ? null : localStorage.getItem(foldersKey);
-	const key = JSON.stringify([names, folders, filter, getDocumentName(), layout.collapsedFolders]);
+	const key = JSON.stringify([names, folders, filter, getDocumentName(), layout.collapsedFolders, typeof sharedTreeSignature === "function" ? sharedTreeSignature() : ""]);
 	if ( !force && key === renderedTreeKey ) { return }
 	renderedTreeKey = key;
 	// deleted documents leave the selection
@@ -589,10 +598,15 @@ function renderDocumentTree(list, names, filter, search=false){
 	} else if ( filter ) {
 		const matches = names.filter(name => documentMatchesSearch(name, filter));
 		matches.forEach(name => list.append(treeMatchItem(name)));
-		if ( !matches.length ) { list.append(treeMessage("No matching documents.")) }
-	} else if ( !names.length && !readFolders().folders.length ) {
+		// and the documents shared with the user (sharing.js)
+		const shared = typeof sharedDocumentKeys === "function" ? sharedDocumentKeys().filter(key => documentMatchesSearch(key, filter)) : [];
+		shared.forEach(key => list.append(treeDocumentItem(key, documentLabel(key), 0)));
+		if ( !matches.length && !shared.length ) { list.append(treeMessage("No matching documents.")) }
+	} else if ( !names.length && !readFolders().folders.length && !(typeof hasSharedItems === "function" && hasSharedItems()) ) {
 		list.append(treeMessage("You don't have any saved documents yet. Just create one :)"));
 	} else {
+		// the documents shared with the user first, in their own level-0 folder (sharing.js)
+		if ( typeof renderSharedTree === "function" ) { renderSharedTree(list) }
 		renderFolders(list, names, search);
 	}
 }
@@ -640,6 +654,7 @@ function treeFolderItem(folder, folders, byFolder, depth){
 	const row = treeRow("tree-folder", folderLabel(folder), depth);
 	row.title = `${displayFolder(folder)} (${names.length} document${names.length === 1 ? "" : "s"})` + (folderHiddenInSearch(folder) ? ", hidden in search" : "");
 	if ( readFolders().searchHidden[folder] ) { row.classList.add("search-hidden-folder") }
+	if ( typeof decorateSharedFolderRow === "function" ) { decorateSharedFolderRow(row, folder) } // sharing.js
 	row.draggable = true;
 	row.addEventListener("dragstart", (e) => {
 		e.stopPropagation();
@@ -661,6 +676,7 @@ function treeFolderItem(folder, folders, byFolder, depth){
 		{ swatches: folderColorSwatches(folder) },
 		searchHiddenMenuItem(folder),
 		{ label: "Folder metadata", action: () => openFolderMetadataWidget(folder) },
+		...(typeof shareFolderMenuItems === "function" ? shareFolderMenuItems(folder) : []), // sharing.js
 		{ label: "Move to top level", action: () => moveFolder(folder, ""), disabled: !parentFolder(folder) },
 		{ label: "Delete folder", danger: true, action: () => deleteFolder(folder) },
 		null,
@@ -686,8 +702,10 @@ function treeDocumentItem(name, label, depth){
 	// a pen before a handwriting document's name (handwriting.js)
 	if ( storedDocumentMeta(name).type === "handwriting" ) { row.classList.add("handwriting-doc") }
 	const folder = folderOfDocument(name);
-	row.title = folder ? `${displayFolder(folder)} / ${name}` : name;
-	row.draggable = true;
+	row.title = folder ? `${displayFolder(folder)} / ${name}` : documentLabel(name);
+	if ( typeof decorateSharedRow === "function" ) { decorateSharedRow(row, name) } // sharing.js
+	// a document shared with the user stays where its owner keeps it
+	row.draggable = !isSharedDocKey(name);
 	row.addEventListener("dragstart", (e) => {
 		// dragging a selected document takes the whole selection along
 		draggedDocuments = selectedDocuments.has(name) ? [...selectedDocuments] : [name];
@@ -711,17 +729,20 @@ function treeDocumentItem(name, label, depth){
 		openContextMenu(e, [
 			{ label: "Open" + count, action: () => names.forEach(openDocumentFromTree) },
 			{ label: "Open in new window" + (names.length > 1 ? "s" : ""), action: () => names.forEach(openDocumentWindow) },
+			{ label: "Rename", action: () => renameDocument(name), disabled: names.length > 1 || isSharedDocKey(name) },
 			{ label: "Duplicate" + count, action: () => duplicateDocuments(names) },
 			{ label: "Get Document Id", action: () => documentIdNotification(name), disabled: names.length > 1 },
-			{ label: "Delete" + count, danger: true, action: () => names.length > 1 ? deleteDocuments(names) : deleteDocumentInLocalStorage(name) },
+			...(names.length === 1 && typeof shareMenuItems === "function" ? shareMenuItems(name) : []), // sharing.js
+			{ label: "Delete" + count, danger: true, action: () => names.length > 1 ? deleteDocuments(names) : deleteDocumentInLocalStorage(name), disabled: names.some(isSharedDocKey) },
 			...(names.length > 1 ? [{ label: "Clear selection", action: clearDocumentSelection }] : []),
 			null,
 			...checklistFoldMenuItems((change) => names.reduce((n, doc) => n + changeDocument(doc, change), 0)),
-			metadataMenuItem(names.length > 1 ? `${names.length} documents` : name, names.map(storedDocumentMeta),
-				(change) => names.forEach(doc => changeDocument(doc, change)), names.length > 1 ? null : documentIdOf(name), false, names,
-				names.length > 1 ? null : { name }),
+			metadataMenuItem(names.length > 1 ? `${names.length} documents` : documentLabel(name), names.map(storedDocumentMeta),
+				(change) => names.forEach(doc => changeDocument(doc, change)), names.length > 1 ? null : documentIdOf(name),
+				typeof canEditDocument === "function" && !names.every(canEditDocument), names, names.length > 1 ? null : { name }),
 			null,
-			...moveToFolderMenuItems(names),
+			// a document shared with the user stays in its owner's folder
+			...(names.some(isSharedDocKey) ? [] : moveToFolderMenuItems(names)),
 			null,
 			...treePanelMenuItems(),
 		]);
@@ -1142,6 +1163,53 @@ function renameDocumentTabs(oldName, newName){
 	saveOpenedTabs();
 }
 
+function renameDocument(name, tab=null){
+	// Rename in a document's right-click menu (in Documents, on its tab or its editor's head): a saved document is
+	// renamed where it is stored, with its folder, and its tabs follow; one not saved yet only gets the name
+	if ( !validateUserConsent() ) { return }
+	const stored = name && documentExists(name) ? name : "";
+	const current = stored || (tab ? tabLabelName(tab) : "");
+	const typed = window.prompt("Rename document:", documentLabel(current));
+	if ( typed === null ) { return }
+	const newName = typed.trim();
+	if ( !newName || newName === current ) { return }
+	if ( documentExists(newName) || tabs.some(t => t !== tab && t.name === newName) ) {
+		createNotification(`A document named '${newName}' already exists!`, "error", notificationTimeoutLong);
+		return;
+	}
+	try {
+		if ( stored ) {
+			// the document keeps its id, so the cloud sees a rename (cloudsync.js)
+			docSet(newName, docGet(stored));
+			assignDocumentFolder(newName, folderOfDocument(stored));
+			docRemove(stored);
+			forgetDocumentFolder(stored);
+			const positions = readJsonSetting(docPositionsKey);
+			if ( stored in positions ) {
+				positions[newName] = positions[stored];
+				delete positions[stored];
+				localStorage.setItem(docPositionsKey, JSON.stringify(positions));
+			}
+			renameDocumentTabs(stored, newName);
+		}
+		// the renamed tabs take the new name, also over one typed and not saved yet
+		for ( const t of tabs.filter(t => t === tab || (stored && t.savedName === newName)) ) {
+			t.name = newName;
+			if ( !stored ) { t.dirty = true }
+			if ( t.id === focusedPane?.tabId ) { documentNameObject.value = documentLabel(newName) }
+		}
+	} catch ( err ) {
+		informError("Could not rename document!", err);
+		return;
+	}
+	if ( selectedDocuments.delete(stored) ) { selectedDocuments.add(newName) }
+	updateTitle();
+	renderTabs();
+	refreshFileTree();
+	saveOpenedTabs();
+	if ( stored ) { syncFolders() } // the rename reaches the cloud with remote autosave
+}
+
 function closeTabsOfDocument(name){
 	// the document was deleted: its tabs go without asking
 	for ( const tab of tabs.filter(t => t.name === name) ) {
@@ -1166,6 +1234,7 @@ function storeFolds(editor){
 	const pane = paneOfEditor(editor);
 	const tab = pane && tabById(pane.tabId);
 	if ( !tab || tab.dirty || !tab.savedName || tabLabelName(tab) !== tab.savedName || !documentExists(tab.savedName) || !validateUserConsent(false) ) { return }
+	if ( typeof isLiveDocument === "function" && isLiveDocument(tab.savedName) ) { return } // sharing.js
 	try {
 		docSet(tab.savedName, documentHtmlToStore(tab, tab.savedName, editor.innerHTML));
 	} catch ( err ) {
@@ -1202,7 +1271,7 @@ function markActiveTabSaved(){
 
 function markTabSaved(tab, name){
 	tab.name = name;
-	if ( tab.id === focusedPane?.tabId ) { documentNameObject.value = name }
+	if ( tab.id === focusedPane?.tabId ) { documentNameObject.value = documentLabel(name) }
 	tab.dirty = false;
 	// a new or renamed document goes to the tab's folder, a document saved over keeps its own
 	if ( tab.folder && !folderOfDocument(tab.name) ) { assignDocumentFolder(tab.name, tab.folder) }
@@ -1270,7 +1339,7 @@ function duplicateDocuments(names){
 	const copies = [];
 	try {
 		for ( const name of names.filter(documentExists) ) {
-			const copy = duplicateName(name);
+			const copy = duplicateName(documentLabel(name));
 			const stored = splitDocumentId(docGet(name));
 			const unsaved = tabs.find(t => t.name === name && t.dirty);
 			// a password protected copy has the same password, its unsaved text encrypted (lockeddocs.js)
@@ -1409,7 +1478,7 @@ function metadataTags(meta){
 }
 
 function documentMatchesSearch(name, query){
-	const tokens = [name, ...metadataTags(storedDocumentMeta(name))].map(token => token.toLowerCase());
+	const tokens = [documentLabel(name), ...metadataTags(storedDocumentMeta(name))].map(token => token.toLowerCase());
 	return query.toLowerCase().trim().split(/\s+/).every(part => tokens.some(token => token.includes(part)));
 }
 
@@ -1616,6 +1685,7 @@ function setupDocumentTitle(pane){
 	// only text: no formatting, no line breaks (Firefox before 136 doesn't know plaintext-only)
 	try { title.contentEditable = "plaintext-only" } catch ( err ) { title.contentEditable = "true" }
 	title.addEventListener("input", () => {
+		if ( isSharedDocKey(tabById(pane.tabId)?.name) ) { return } // its owner's name (sharing.js)
 		if ( /[\r\n]/.test(title.textContent) ) { setTitleText(title, title.textContent.replace(/\s*[\r\n]+\s*/g, " ")) }
 		// renames the document as typing in the name field does
 		focusPane(pane);
@@ -1710,13 +1780,18 @@ function renderPaneTitle(pane, tab){
 		if ( typeof scheduleLineNumbers !== "undefined" ) { scheduleLineNumbers() } // linenumbers.js loads after this file
 	}
 	if ( !shown || document.activeElement === pane.title ) { return }
-	const name = tabLabelName(tab);
+	const name = documentLabel(tabLabelName(tab));
 	if ( pane.title.textContent !== name ) { pane.title.textContent = name }
+	// a shared document's name is its owner's (sharing.js)
+	const editable = !isSharedDocKey(tab.name);
+	if ( (pane.title.contentEditable !== "false") !== editable ) {
+		if ( !editable ) { pane.title.contentEditable = "false" } else { try { pane.title.contentEditable = "plaintext-only" } catch ( err ) { pane.title.contentEditable = "true" } }
+	}
 }
 
 function tabLabel(tab){
 	const name = tab.id === focusedPane?.tabId ? getDocumentName() : (tab.name || "").trim();
-	return name || untitledTabLabel;
+	return documentLabel(name) || untitledTabLabel;
 }
 
 function renderTabs(){
@@ -1734,6 +1809,7 @@ function renderTabs(){
 		el.title = label + (tab.dirty ? " (unsaved)" : "") + (pane && panes.length > 1 ? ` - editor ${panes.indexOf(pane) + 1}` : "");
 		// the folders the document is in, shown grayed out before the name in the hover tooltip
 		if ( tab.name || label !== untitledTabLabel ) { el.dataset.path = folderSeparator + (tab.folder ? tab.folder + folderSeparator : "") }
+		if ( typeof decorateSharedRow === "function" ) { decorateSharedRow(el, tab.name, true) } // sharing.js
 		const owner = folderColorOwner(tab.folder || "");
 		if ( owner ) { applyFolderTint(el, owner, true) }
 		el.draggable = true;
@@ -1763,8 +1839,10 @@ function renderTabs(){
 			{ label: "Close others", action: () => closeOtherTabs(tab.id), disabled: tabs.length < 2 },
 			{ label: "Open to the side", action: () => splitEditor(tab), disabled: Boolean(pane) || panes.length >= maxEditors },
 			{ label: "Open in new window", action: () => openDocumentWindow(tab.name), disabled: !tab.name || !documentExists(tab.name) },
+			{ label: "Rename", action: () => renameDocument(tab.savedName, tab), disabled: isSharedDocKey(tab.name) },
 			{ label: "Duplicate", action: () => duplicateDocuments([tab.name]), disabled: !tab.name || !documentExists(tab.name) },
 			{ label: "Get Document Id", action: () => documentIdNotification(tab.savedName, tab.docId), disabled: !(tab.docId || (tab.savedName && documentExists(tab.savedName))) },
+			...(typeof shareMenuItems === "function" ? shareMenuItems(tab.name, tab) : []), // sharing.js
 			null,
 			...documentMenuItems(tab),
 			null,
@@ -1777,7 +1855,50 @@ function renderTabs(){
 		tabsContainer.append(el);
 	}
 	revealActiveTab();
+	renderTabsTrayLabel();
 	renderPanes();
+}
+
+function applyOpenedDocsMode(){
+	// Settings > Editor > Opened documents mode (script.js): handheld is the narrow layout, desktop the wide one
+	const hamburger = openedDocsMode(isLowWidthViewport ? "handheld" : "desktop") === "hamburger";
+	if ( document.body.classList.contains("tabs-hamburger") === hamburger ) { return }
+	document.body.classList.toggle("tabs-hamburger", hamburger);
+	closeTabsTray();
+	// the button and the tabs go to the formatting toolbar, the tab bar is hidden (styles.css); back again with Tabs
+	const button = document.getElementById("tabs-tray-btn");
+	if ( hamburger ) {
+		document.getElementById("tabs-tray").append(button, tabsContainer);
+	} else {
+		document.getElementById("tab-grip").after(button, tabsContainer);
+	}
+	applyFormattingBarSetting(); // the toolbar stays shown for the button (script.js)
+	renderTabsTrayLabel();
+	revealActiveTab();
+}
+
+function openTabsTray(){
+	tabsContainer.classList.add("tray-opened");
+	document.getElementById("tabs-tray-btn").setAttribute("aria-expanded", "true");
+	(tabsContainer.querySelector(".tab.active") || tabsContainer.querySelector(".tab"))?.focus();
+}
+
+function closeTabsTray(){
+	if ( !tabsContainer.classList.contains("tray-opened") ) { return }
+	tabsContainer.classList.remove("tray-opened");
+	document.getElementById("tabs-tray-btn").setAttribute("aria-expanded", "false");
+}
+
+function renderTabsTrayLabel(){
+	// the focused document's name on the ☰ button, and how many are opened
+	const tab = getActiveTab();
+	const label = tab ? tabLabel(tab) + (tab.dirty ? " ●" : "") : untitledTabLabel;
+	const labelEl = document.getElementById("tabs-tray-label");
+	if ( labelEl.textContent === label ) { return }
+	labelEl.textContent = label;
+	// its length changes the room the handwriting tools have (handwriting.js)
+	if ( document.body.classList.contains("tabs-hamburger") && typeof fitHandwritingToolbar !== "undefined" ) { fitHandwritingToolbar() }
+	document.getElementById("tabs-tray-btn").title = `Opened documents (${tabs.length}): ${label}`;
 }
 
 function revealActiveTab(){
@@ -1841,6 +1962,7 @@ function setupPane(el){
 		{ label: "Split editor", action: () => splitEditor(), disabled: panes.length >= maxEditors },
 		{ label: "Split editor below", action: () => splitEditor(null, "bottom", pane), disabled: panes.length >= maxEditors },
 		{ label: "Open in new window", action: () => openDocumentWindow(tabById(pane.tabId)?.name), disabled: !tabById(pane.tabId)?.name || !documentExists(tabById(pane.tabId).name) },
+		{ label: "Rename", action: () => renameDocument(tabById(pane.tabId)?.savedName, tabById(pane.tabId)), disabled: !tabById(pane.tabId) || isSharedDocKey(tabById(pane.tabId).name) },
 		null,
 		...documentMenuItems(tabById(pane.tabId)),
 		null,
@@ -1975,6 +2097,7 @@ function loadPane(pane){
 	tab.html = null;
 	pane.editor.innerHTML = html;
 	renderPaneLock(pane, tab);
+	if ( typeof applySharedAccess === "function" ) { applySharedAccess(pane, tab) } // sharing.js
 	if ( typeof clearHandwriting !== "undefined" ) { clearHandwriting(pane) } // handwriting.js loads after this file
 	if ( tabIsLocked(tab) ) { return }
 	if ( typeof isHandwritingTab !== "undefined" && isHandwritingTab(tab) ) {
@@ -2233,6 +2356,7 @@ function writeFolders(store){
 	if ( !validateUserConsent() ) { return }
 	localStorage.setItem(foldersKey, JSON.stringify(store));
 	refreshFileTree();
+	if ( typeof sharedFoldersWritten === "function" ) { sharedFoldersWritten() } // shared folders follow at once (sharing.js)
 }
 
 function syncFolders(){
@@ -2376,6 +2500,7 @@ function relocateFolder(folder, path){
 	writeFolders(store);
 	renderTabs();
 	syncFolders();
+	if ( typeof sharedFolderMoved === "function" ) { sharedFolderMoved(folder, path) } // its shares follow (sharing.js)
 }
 
 function deleteFolder(folder){
@@ -2411,6 +2536,7 @@ function deleteFolder(folder){
 	writeFolders(store);
 	renderTabs();
 	syncFolders(); // the deleted documents go to the cloud with the folders
+	if ( typeof sharedFolderRemoved === "function" ) { sharedFolderRemoved(folder) } // its shares go (sharing.js)
 }
 
 function moveDocumentsToFolder(names, folder){
@@ -2619,7 +2745,20 @@ function combinedBarMenuItems(){
 
 function toolbarPanelMenuItems(){
 	return ["top", "bottom", "left", "right"].map(side => (
-		{ label: `Move toolbar to the ${side}`, action: () => setToolbarSide(side), disabled: layout.toolbarSide === side })).concat(combinedBarMenuItems());
+		{ label: `Move toolbar to the ${side}`, action: () => setToolbarSide(side), disabled: layout.toolbarSide === side })).concat(combinedBarMenuItems(), [null, openedDocsModeSwitchItem()]);
+}
+
+function openedDocsModeSwitchItem(){
+	// Settings > Editor > Opened documents mode, for this kind of screen (handheld or desktop): the other one
+	const device = isLowWidthViewport ? "handheld" : "desktop";
+	const other = openedDocsMode(device) === "hamburger" ? "tabs" : "hamburger";
+	return { label: `Switch to ${other === "tabs" ? "Tabs" : "Hamburger"}`, action: () => {
+		if ( !validateUserConsent() ) { return }
+		const modes = { desktop: openedDocsMode("desktop"), handheld: openedDocsMode("handheld"), [device]: other };
+		localStorage.setItem(openedDocsModeKey, JSON.stringify(modes));
+		applyOpenedDocsMode();
+		if ( typeof handleRemoteAutosave !== "undefined" ) { handleRemoteAutosave() } // the setting goes to the cloud with the notebook
+	} };
 }
 
 function tabsPanelMenuItems(){
@@ -2629,6 +2768,8 @@ function tabsPanelMenuItems(){
 		{ label: "Move opened documents to the bottom", action: () => setTabsSide("bottom"), disabled: layout.tabsSide === "bottom" },
 		{ label: "Move opened documents above the sidebar", action: () => setTabsSide("above-sidebar"), disabled: layout.tabsSide === "above-sidebar" },
 		...combinedBarMenuItems(),
+		null,
+		openedDocsModeSwitchItem(),
 	];
 }
 
