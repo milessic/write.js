@@ -2438,7 +2438,7 @@ function openHandwritingRadial(pane, x, y){
 	const size = 264;
 	const margin = 8;
 	radial.style.left = `${Math.round(Math.min(window.innerWidth - size / 2 - margin, Math.max(size / 2 + margin, x)))}px`;
-	// (room under it for "Realign pen")
+	// (room under it for "Realign pen" and "Save")
 	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin - 40, Math.max(size / 2 + margin, y)))}px`;
 	radial.addEventListener("contextmenu", (e) => e.preventDefault());
 	radial.addEventListener("keydown", (e) => {
@@ -2546,7 +2546,20 @@ function renderHandwritingRadial(){
 		closeHandwritingRadial();
 		realignHandwriting(target, true);
 	});
-	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center, realign);
+	// next to it: the top bar's Save, as it is (saving realigns the pen too)
+	const save = document.createElement("button");
+	save.type = "button";
+	save.className = "hw-radial-save btn primary";
+	save.textContent = "Save";
+	save.title = "Save the document (as the Save button at the top)";
+	save.addEventListener("click", () => {
+		closeHandwritingRadial();
+		document.getElementById("save-btn")?.click();
+	});
+	const actions = document.createElement("div");
+	actions.className = "hw-radial-actions";
+	actions.append(realign, save);
+	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center, actions);
 }
 
 document.addEventListener("pointerdown", (e) => {

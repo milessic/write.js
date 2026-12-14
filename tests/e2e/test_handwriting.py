@@ -1085,6 +1085,14 @@ def test_realign_pen_rebuilds_the_surface_and_keeps_the_drawing(app):
 	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
 	app.click("#save-btn")
 	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface")
+	# the circle's Save: the top bar's, the circle closes
+	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
+	app.evaluate("window.__saved = 0; document.getElementById('save-btn').addEventListener('click', () => window.__saved++)")
+	app.mouse.click(box["x"] + 300, box["y"] + 300, button="right")
+	app.click(".hw-radial .hw-radial-save")
+	assert app.evaluate("window.__saved") == 1
+	assert app.locator(".hw-radial").count() == 0
+	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface")
 
 
 def test_zoom_is_kept_per_document(app):
