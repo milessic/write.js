@@ -285,7 +285,7 @@ def test_handwriting_live_and_page_lock(people):
 	author.mouse.move(box["x"] + 140, box["y"] + 110)
 	owner.wait_for_function("(user) => document.querySelector('.hw-presence .presence-label')?.textContent === user", arg=author.user, timeout=LIVE)
 	# locked by the author: the owner's stroke on it is taken back
-	author.evaluate("setPageLock(focusedPane, focusedPane.hw.doc.pages[0], sharingUser())")
+	author.evaluate("setPageLock(0, true)")
 	owner.wait_for_function("focusedPane.hw?.doc.pages[0].lock", timeout=LIVE)
 	owner.evaluate("""() => {
 		const pane = focusedPane, page = pane.hw.doc.pages[0];
@@ -294,6 +294,10 @@ def test_handwriting_live_and_page_lock(people):
 		recordHandwriting(pane, { add: stroke, page });
 	}""")
 	assert owner.evaluate("focusedPane.hw.doc.pages[0].strokes.length") == 1
+	# the locker can't draw on it either; any author (the owner here) unlocks it
+	assert author.evaluate("handwritingChangeRefused(focusedPane, { page: focusedPane.hw.doc.pages[0] })") != ""
+	owner.evaluate("setPageLock(0, false)")
+	author.wait_for_function("!focusedPane.hw?.doc.pages[0].lock", timeout=LIVE)
 
 
 def test_merging(app_page):

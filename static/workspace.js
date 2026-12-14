@@ -2103,6 +2103,7 @@ function loadPane(pane){
 	if ( typeof isHandwritingTab !== "undefined" && isHandwritingTab(tab) ) {
 		renderHandwriting(pane);
 		restorePanePosition(pane);
+		restoreOpenPage(pane); // the page the user had open, on any device (handwriting.js)
 		return;
 	}
 	moveListsOutOfItems(pane.editor);

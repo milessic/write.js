@@ -796,41 +796,16 @@ function caretHeading(pane){
 	return block ? enclosingSectionHeadings(block)[0] || null : null;
 }
 
-// handwriting pages: locks and comments
+// handwriting pages: comments (locks: handwriting.js)
 function sharedPageMenuItems(index){
 	const pane = focusedPane;
 	const page = pane?.hw?.doc.pages[index];
 	if ( !page ) { return [] }
-	const name = tabById(pane.tabId)?.name;
-	const record = sharingRecordFor(name);
 	const count = (page.comments || []).length;
-	const items = [null, { label: `Comments${count ? ` (${count})` : ""}`, action: () => openPageComments(pane, page) }];
-	if ( record ) {
-		const allowed = canLock(name);
-		items.push(page.lock
-			? { label: `Unlock page${page.lock !== sharingUser() ? ` (locked by ${page.lock})` : ""}`, action: () => setPageLock(pane, page, null), disabled: !allowed || (page.lock !== sharingUser() && record.role !== "owner") }
-			: { label: "Lock page", action: () => setPageLock(pane, page, sharingUser()), disabled: !allowed });
-	}
-	return items;
-}
-
-function setPageLock(pane, page, by){
-	if ( !pane.hw ) { return }
-	by ? page.lock = by : delete page.lock;
-	commitHandwriting(pane); // handwriting.js: saved and sent
-	if ( typeof scheduleToc !== "undefined" ) { scheduleToc() }
-	createNotification(by ? "Page locked: only you draw on it" : "Page unlocked", "info", notificationTimeoutShort);
+	return [{ label: `Comments${count ? ` (${count})` : ""}`, action: () => openPageComments(pane, page) }];
 }
 
 function decoratePageRow(row, page){
-	if ( page.lock ) {
-		const lock = document.createElement("span");
-		lock.className = "hw-page-lock";
-		lock.textContent = "🔒";
-		lock.title = `Locked by ${page.lock}`;
-		row.append(lock);
-		row.title += ` · locked by ${page.lock}`;
-	}
 	const comments = page.comments || [];
 	if ( comments.length ) {
 		const badge = document.createElement("span");

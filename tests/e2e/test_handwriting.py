@@ -1533,3 +1533,57 @@ def test_a_stroke_is_drawn_without_redrawing_the_rest(app):
 	mouse_stroke(app, [(40, 140), (120, 140)])
 	assert app.evaluate("window.__fullDraws") >= 1
 	assert len(strokes(app)) == 3
+
+
+def test_the_opened_page_is_remembered_and_synced(app):
+	app.evaluate("localStorage.setItem('__handwritingPageView__', 'single')")
+	new_handwriting(app, size="A5")
+	app.click("#tb-hw-add-page")
+	app.click("#tb-hw-add-page")
+	app.evaluate("goToPage(1)")
+	doc_id, page_id = app.evaluate("[getActiveTab().docId, focusedPane.hw.doc.pages[1].id]")
+	app.wait_for_function("([d, p]) => readJsonSetting('__handwritingOpenPage__')[d] === p", arg=[doc_id, page_id])
+	# it goes with the settings to the cloud (not a device-only key)
+	assert not app.evaluate("isDeviceOnlyKey('__handwritingOpenPage__')")
+	assert "__handwritingOpenPage__" in app.evaluate("getAllLocalStorageItems()")
+	# opened again: on that page
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	assert app.locator("#tb-hw-page-label").text_content() == "2 / 3"
+	assert app.locator(".hw-page").get_attribute("data-page-id") == page_id
+	# another device chose the third page: opened there
+	third = app.evaluate("focusedPane.hw.doc.pages[2].id")
+	app.evaluate("([d, p]) => localStorage.setItem('__handwritingOpenPage__', JSON.stringify({[d]: p}))", [doc_id, third])
+	app.evaluate("openDocumentInTab('plan')")
+	app.evaluate("openDocumentInTab('sketch')")
+	app.wait_for_selector(SURFACE)
+	assert app.locator("#tb-hw-page-label").text_content() == "3 / 3"
+
+
+def test_a_locked_page_cannot_be_changed_until_unlocked(app):
+	new_handwriting(app)
+	mouse_stroke(app, [(40, 40), (120, 60)])
+	assert app.locator("#tb-hw-lock").text_content() == "🔓"
+	app.click("#tb-hw-lock")
+	assert app.evaluate("focusedPane.hw.doc.pages[0].lock") == "*"
+	assert app.locator("#tb-hw-lock").get_attribute("aria-pressed") == "true"
+	# no drawing, erasing, renaming or deleting on it
+	mouse_stroke(app, [(40, 90), (120, 110)])
+	assert len(strokes(app)) == 1
+	app.click('[data-hw-tool="eraser"]')
+	mouse_stroke(app, [(30, 50), (130, 50)])
+	assert len(strokes(app)) == 1
+	app.evaluate("renamePage(0, 'Cover')")
+	assert app.evaluate("focusedPane.hw.doc.pages[0].name || ''") == ""
+	app.click("#save-btn")
+	assert stored_data(app)["pages"][0]["lock"] == "*"
+	# in the side bar: marked, and unlocked from its menu
+	open_pages(app)
+	assert app.locator("#file-tree .hw-page-row .hw-page-lock").count() == 1
+	app.locator("#file-tree .hw-page-row").nth(0).click(button="right")
+	app.locator("#context-menu button", has_text="Unlock page").click()
+	assert app.evaluate("focusedPane.hw.doc.pages[0].lock") is None
+	app.click('[data-hw-tool="ballpen"]')
+	mouse_stroke(app, [(40, 90), (120, 110)])
+	assert len(strokes(app)) == 2

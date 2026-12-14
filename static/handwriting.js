@@ -4,8 +4,9 @@
 // work on it as on any document (they read the editor's innerHTML):
 //   {v: 4, paper: {size, orientation, pattern, color, margin, ...}, pages: [{id, name?, strokes: [stroke], lock?, comments?}]}
 //   (name: what the user called the page; without one it is "Page 2")
-//   (lock: who locked the page of a shared document, only they draw on it; comments: [{id, by, date, text, resolved}],
-//   see sharing.js)
+//   (lock: who locked the page ("*": a user not logged in); a locked page can't be changed (drawn on, erased,
+//   renamed, deleted) until it is unlocked, which any of the document's authors can do (the page's menu, the Lock
+//   button); comments: [{id, by, date, text, resolved}], see sharing.js)
 //   (v2 "pageless" documents, {paper, strokes}, open as Infinite with one page)
 //   stroke: {t: tool, c: "ink" | "#rrggbb", w: width multiplier, p: [[x, y, pressure], ...]}, x and y in the page's px
 //            (stored as a string, see encodePoints)
@@ -30,6 +31,7 @@ const handwritingWheelKey = "__handwritingWheel__"; // the mouse wheel over a ca
 const handwritingPenOnlyKey = "__handwritingPenOnly__"; // "1": only a pen draws, fingers scroll; "0": fingers draw too (this device only)
 const handwritingZoomRange = [0.25, 4];
 const handwritingZoomKey = "__handwritingZoom__"; // each document's zoom, by its id (this device only)
+const handwritingOpenPageKey = "__handwritingOpenPage__"; // each document's opened page: {docId: pageId}, synced with the user's settings (cloudsync.js)
 const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
 const handwritingTools = {
 	// base width (px at the M width), how the pressure changes it, the opacity, the caps
@@ -624,6 +626,7 @@ function renderHandwriting(pane){
 		if ( pane.hw !== hw ) { return }
 		placeHandwritingCanvas(pane);
 		markCurrentPage();
+		rememberOpenPage(pane);
 		// (not for the scroll a realign itself puts back)
 		const at = hw.realignedScroll;
 		if ( !at || at[0] !== scroll.scrollLeft || at[1] !== scroll.scrollTop ) { scheduleAutoRealign(pane) }
@@ -1499,8 +1502,8 @@ function handwritingPointerDown(pane, e){
 	const page = pageAt(hw, at);
 	// between the pages: nothing to draw on
 	if ( !page ) { return }
-	// a shared document only read, or a page locked by another (sharing.js): a drag moves the canvas
-	const refused = handwritingReadOnly(pane) ? "" : pageLockedForMe(page) ? `Page locked by ${page.lock}` : null;
+	// a shared document only read, or a locked page: a drag moves the canvas
+	const refused = handwritingReadOnly(pane) ? "" : pageLocked(page) ? pageLockedMessage(page) : null;
 	if ( refused !== null ) {
 		if ( refused ) { createNotification(refused, "warning", notificationTimeoutShort) }
 		if ( e.pointerType === "touch" ) { return }
@@ -2130,8 +2133,40 @@ function handwritingReadOnly(pane){
 	return typeof canEditDocument === "function" && !canEditDocument(tabById(pane?.tabId)?.name);
 }
 
-function pageLockedForMe(page){
-	return Boolean(page?.lock) && typeof sharingUser === "function" && page.lock !== sharingUser();
+function pageLocked(page){
+	return typeof page?.lock === "string" && Boolean(page.lock);
+}
+
+function pageLockedBy(page){
+	// who locked it, for the user: "you", a user name, or "" (locked while not logged in)
+	const user = typeof sharingUser === "function" ? sharingUser() : document.body.dataset.user || null;
+	return page.lock === "*" ? "" : page.lock === user ? "you" : page.lock;
+}
+
+function pageLockedMessage(page){
+	const by = pageLockedBy(page);
+	return `Page locked${by ? ` by ${by}` : ""}: unlock it to change it`;
+}
+
+function canLockPages(pane){
+	// the document's authors: anyone for a document that isn't shared, its owner and authors (online) for a shared one
+	return Boolean(pane?.hw) && !handwritingReadOnly(pane);
+}
+
+function setPageLock(index, locked, pane=focusedPane){
+	const page = pane?.hw?.doc.pages[index];
+	if ( !page || pageLocked(page) === locked ) { return }
+	if ( !canLockPages(pane) ) { return createNotification("Only the document's authors lock and unlock its pages", "warning", notificationTimeoutShort) }
+	if ( locked ) {
+		const user = typeof sharingUser === "function" ? sharingUser() : document.body.dataset.user || null;
+		page.lock = user || "*";
+		if ( pane.hw.selection?.page === page ) { clearSelection(pane) }
+	} else {
+		delete page.lock;
+	}
+	commitHandwriting(pane); // saved and, in a shared document, sent
+	if ( typeof scheduleToc !== "undefined" ) { scheduleToc() }
+	createNotification(locked ? "Page locked: nobody changes it until it is unlocked" : "Page unlocked", "info", notificationTimeoutShort);
 }
 
 function handwritingChangeRefused(pane, change){
@@ -2142,8 +2177,8 @@ function handwritingChangeRefused(pane, change){
 	for ( const { stroke } of change.restyle || [] ) { touched.push(hw.doc.pages.find(p => p.strokes.includes(stroke))) }
 	// pages deleted (moving them is fine)
 	if ( change.pages ) { touched.push(...change.pages[0].filter(p => !change.pages[1].includes(p))) }
-	const locked = touched.find(pageLockedForMe);
-	return locked ? `Page locked by ${locked.lock}` : "";
+	const locked = touched.find(pageLocked);
+	return locked ? pageLockedMessage(locked) : "";
 }
 
 function recordHandwriting(pane, change){
@@ -2618,6 +2653,16 @@ function goToPage(index, pane=focusedPane){
 	if ( !hw ) { return }
 	index = Math.max(0, Math.min(index, hw.doc.pages.length - 1));
 	if ( hw.selection && oneHandwritingPageShown(hw) && index !== hw.pageIndex ) { clearSelection(pane) }
+	showPage(pane, index);
+	markCurrentPage();
+	renderHandwritingToolbar();
+	rememberOpenPage(pane);
+	if ( narrowScreen.matches && typeof closeTreeDrawer !== "undefined" ) { closeTreeDrawer() }
+}
+
+function showPage(pane, index){
+	// the page in view: the only one shown, or scrolled to
+	const hw = pane.hw;
 	hw.pageIndex = index;
 	if ( oneHandwritingPageShown(hw) ) {
 		layoutHandwriting(pane);
@@ -2628,9 +2673,41 @@ function goToPage(index, pane=focusedPane){
 		const offset = hw.surface.getBoundingClientRect().top - hw.scroll.getBoundingClientRect().top + hw.scroll.scrollTop;
 		hw.scroll.scrollTo({ top: offset + page.y - handwritingPageGap / 2 });
 	}
-	markCurrentPage();
-	renderHandwritingToolbar();
-	if ( narrowScreen.matches && typeof closeTreeDrawer !== "undefined" ) { closeTreeDrawer() }
+}
+
+// the opened page: each document opens on the page the user had open, on any of their devices (the key goes with
+// the settings to the cloud)
+function rememberOpenPage(pane){
+	const hw = pane?.hw;
+	if ( !hw ) { return }
+	clearTimeout(hw.openPageTimer);
+	hw.openPageTimer = setTimeout(() => {
+		const tab = tabById(pane.tabId);
+		if ( pane.hw !== hw || !tab?.docId || !validateUserConsent(false) ) { return }
+		const id = hw.doc.pages[currentPageIndex(hw)]?.id;
+		const opened = readJsonSetting(handwritingOpenPageKey);
+		// the first page is where a document opens anyway
+		const value = id && id !== hw.doc.pages[0]?.id ? id : undefined;
+		if ( opened[tab.docId] === value ) { return }
+		value ? opened[tab.docId] = value : delete opened[tab.docId];
+		try { localStorage.setItem(handwritingOpenPageKey, JSON.stringify(opened)) } catch ( err ) { return }
+		if ( typeof handleRemoteAutosave === "function" && document.body.dataset.user ) { handleRemoteAutosave() } // cloudsync.js
+	}, 800);
+}
+
+function restoreOpenPage(pane){
+	// a document opened: the page remembered, unless what this device scrolled to already shows it
+	const hw = pane?.hw;
+	const tab = tabById(pane?.tabId);
+	if ( !hw || !tab?.docId ) { return }
+	const id = readJsonSetting(handwritingOpenPageKey)[tab.docId];
+	const index = id ? hw.doc.pages.findIndex(page => page.id === id) : -1;
+	if ( index === -1 || index === currentPageIndex(hw) ) { return }
+	showPage(pane, index);
+	if ( pane === focusedPane ) {
+		markCurrentPage();
+		renderHandwritingToolbar();
+	}
 }
 
 function changePages(pane, edit, focusAfter=null){
@@ -2803,7 +2880,16 @@ function pageRow(hw, page, i, thumb){
 	label.className = "tree-label";
 	fillPageLabel(label, page, i);
 	row.append(thumb, label);
-	if ( typeof decoratePageRow === "function" ) { decoratePageRow(row, page) } // its lock and comments (sharing.js)
+	if ( pageLocked(page) ) {
+		const lock = document.createElement("span");
+		lock.className = "hw-page-lock";
+		lock.textContent = "🔒";
+		const by = pageLockedBy(page);
+		lock.title = by ? `Locked by ${by}` : "Locked";
+		row.append(lock);
+		row.title += by ? ` · locked by ${by}` : " · locked";
+	}
+	if ( typeof decoratePageRow === "function" ) { decoratePageRow(row, page) } // its comments (sharing.js)
 	row.addEventListener("click", () => goToPage(i));
 	row.addEventListener("dblclick", (e) => {
 		e.preventDefault();
@@ -2900,6 +2986,8 @@ function renamePage(index, name, pane=focusedPane){
 
 function pageMenuItems(i, row=null){
 	const count = focusedPane?.hw?.doc.pages.length || 0;
+	const page = focusedPane?.hw?.doc.pages[i];
+	const by = page && pageLocked(page) ? pageLockedBy(page) : "";
 	return [
 		{ label: "Go to page", action: () => goToPage(i) },
 		{ label: "Rename page", action: () => startRenamingPage(row || document.querySelector(`.hw-page-row[data-page="${i}"]`), i) },
@@ -2909,7 +2997,11 @@ function pageMenuItems(i, row=null){
 		{ label: "Move up", action: () => movePage(i, i - 1), disabled: i === 0 },
 		{ label: "Move down", action: () => movePage(i, i + 1), disabled: i >= count - 1 },
 		null,
-		{ label: "Delete page", danger: true, action: () => deletePage(i), disabled: count < 2 },
+		{ label: "Delete page", danger: true, action: () => deletePage(i), disabled: count < 2 || pageLocked(page) },
+		null,
+		pageLocked(page)
+			? { label: `Unlock page${by && by !== "you" ? ` (locked by ${by})` : ""}`, action: () => setPageLock(i, false), disabled: !canLockPages(focusedPane) }
+			: { label: "Lock page", action: () => setPageLock(i, true), disabled: !canLockPages(focusedPane) },
 		...(typeof sharedPageMenuItems === "function" ? sharedPageMenuItems(i) : []), // sharing.js
 	];
 }
@@ -2929,7 +3021,23 @@ function markCurrentPage(){
 	}
 	const label = document.getElementById("tb-hw-page-label");
 	if ( label ) { label.textContent = `${current + 1} / ${hw.doc.pages.length}` }
+	syncPageLockButton(hw, current);
 	return true;
+}
+
+function syncPageLockButton(hw, index){
+	// the floating bar's Lock: the page in view's lock
+	const button = document.getElementById("tb-hw-lock");
+	const page = hw.doc.pages[index];
+	if ( !button || !page ) { return }
+	const locked = pageLocked(page);
+	const by = locked ? pageLockedBy(page) : "";
+	button.textContent = locked ? "🔒" : "🔓";
+	button.classList.toggle("active", locked);
+	button.setAttribute("aria-pressed", String(locked));
+	button.disabled = !canLockPages(focusedPane);
+	button.title = locked ? `Page locked${by ? ` by ${by}` : ""}: click to unlock it` : "Lock this page: nobody changes it until it is unlocked";
+	button.setAttribute("aria-label", locked ? "Unlock page" : "Lock page");
 }
 
 // the toolbar: the drawing tools in place of the text ones while a handwriting document is focused
@@ -2995,6 +3103,7 @@ function renderHandwritingToolbar(){
 		document.getElementById("tb-hw-next").disabled = index >= hw.doc.pages.length - 1;
 		document.getElementById("tb-hw-page-label").textContent = `${index + 1} / ${hw.doc.pages.length}`;
 		document.getElementById("tb-hw-page-label").title = !isSheet(hw.doc.paper) ? "Infinite pages: one at a time" : single ? "One page at a time (Settings > Handwriting)" : "Pages stacked (Settings > Handwriting)";
+		syncPageLockButton(hw, index);
 	}
 	syncPagesLabels();
 	// the icon of the tool in use on Tools; the toolbar is fitted again only when what it shows changed
@@ -3292,6 +3401,12 @@ function setupHandwritingToolbar(){
 	document.getElementById("tb-hw-redo")?.addEventListener("click", () => redoHandwriting());
 	document.getElementById("tb-hw-prev")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) - 1));
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
+	document.getElementById("tb-hw-lock")?.addEventListener("click", () => {
+		const hw = focusedPane?.hw;
+		if ( !hw ) { return }
+		const index = currentPageIndex(hw);
+		setPageLock(index, !pageLocked(hw.doc.pages[index]));
+	});
 	document.getElementById("tb-hw-add-page")?.addEventListener("click", () => focusedPane?.hw && addPage(currentPageIndex(focusedPane.hw)));
 	setupShapesMenu(close);
 	document.getElementById("tb-hw-realign")?.addEventListener("click", () => realignHandwriting(focusedPane, true));
@@ -3505,5 +3620,5 @@ document.addEventListener("visibilitychange", () => { if ( document.visibilitySt
 new MutationObserver(redrawAllHandwriting).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", redrawAllHandwriting);
 // handwriting documents already opened before this file loaded (restored tabs)
-panes.forEach(pane => { if ( isHandwritingTab(tabById(pane.tabId)) && !tabIsLocked(tabById(pane.tabId)) ) { renderHandwriting(pane) } });
+panes.forEach(pane => { if ( isHandwritingTab(tabById(pane.tabId)) && !tabIsLocked(tabById(pane.tabId)) ) { renderHandwriting(pane); restoreOpenPage(pane) } });
 renderHandwritingToolbar();
