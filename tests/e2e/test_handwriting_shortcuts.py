@@ -97,3 +97,35 @@ def test_second_color_from_the_menu(app):
 	app.click("#tb-hw-color-swap")
 	assert app.evaluate("handwritingState.colors.ballpen") == "#ef6c00"
 	assert app.evaluate("handwritingState.colors2.ballpen") == before
+
+
+def test_z_and_c_step_through_the_colors(app):
+	new_handwriting(app)
+	app.keyboard.press("n")
+	palette = app.evaluate("[...handwritingColors, ...handwritingHighlights]")
+	app.evaluate(f"setHandwritingColor('{palette[1]}')")
+	app.keyboard.press("c")
+	assert app.evaluate("handwritingState.colors.ballpen") == palette[2]
+	app.keyboard.press("z")
+	app.keyboard.press("z")
+	assert app.evaluate("handwritingState.colors.ballpen") == palette[0]
+	app.keyboard.press("z")  # round: the last one
+	assert app.evaluate("handwritingState.colors.ballpen") == palette[-1]
+	app.keyboard.press("c")
+	assert app.evaluate("handwritingState.colors.ballpen") == palette[0]
+	# Ctrl+Z stays undo
+	mouse_stroke(app, [(50, 50), (100, 60)])
+	app.keyboard.press("Control+z")
+	assert len(strokes(app)) == 0
+	assert app.evaluate("handwritingState.colors.ballpen") == palette[0]
+
+
+def test_c_recolors_a_selection(app):
+	new_handwriting(app)
+	app.keyboard.press("n")
+	app.evaluate("setHandwritingColor('ink')")
+	mouse_stroke(app, [(50, 50), (100, 60)])
+	app.keyboard.press("j")
+	drag(app, (30, 30), (130, 90))
+	app.keyboard.press("c")
+	assert strokes(app)[0]["c"] == app.evaluate("handwritingColors[1]")

@@ -585,6 +585,16 @@ function swapHandwritingColors(){
 	renderHandwritingToolbar();
 }
 
+function stepHandwritingColor(step){
+	// Z and C: the color before or after it in the toolbar's colors (round); a custom color goes to the first or last
+	const palette = [...handwritingColors, ...handwritingHighlights];
+	const pane = selectionPane();
+	const current = pane ? selectionStyle(pane.hw.selection).c : handwritingState.colors[penOfTool()];
+	const index = palette.indexOf(current);
+	const next = index < 0 ? (step > 0 ? 0 : palette.length - 1) : (index + step + palette.length) % palette.length;
+	setHandwritingColor(palette[next]);
+}
+
 function stepHandwritingWidth(step){
 	// [ and ]: the next width down or up (S, M, L)
 	const names = Object.keys(handwritingWidths);
@@ -2698,6 +2708,9 @@ document.addEventListener("keydown", (e) => {
 	if ( key === "[" || key === "]" ) {
 		e.preventDefault();
 		stepHandwritingWidth(key === "]" ? 1 : -1);
+	} else if ( (key === "z" || key === "c") && !e.shiftKey ) {
+		e.preventDefault();
+		stepHandwritingColor(key === "c" ? 1 : -1);
 	} else if ( e.repeat || e.shiftKey ) {
 		return;
 	} else if ( key in handwritingToolKeys ) {
@@ -3786,7 +3799,7 @@ function handwritingSettingsHtml(){
 			<label class="check"><input type="radio" name="setting-hw-wheel" value="zoom"${wheel === "zoom" ? " checked" : ""}>Zoom</label>
 		</div>
 		<p class="muted small">Scroll: <kbd>Ctrl</kbd> + wheel zooms. Zoom: <kbd>Shift</kbd> + wheel scrolls. Either way, hold <kbd>Space</kbd> (or the middle button) and drag to move the canvas; the toolbar's % goes back to 100%.</p>
-		<p class="muted small">Tools: <kbd>V</kbd> Pan, <kbd>N</kbd> Pen, <kbd>B</kbd> Pencil, <kbd>M</kbd> Marker, <kbd>,</kbd> Highlighter, <kbd>J</kbd> Rectangle selection, <kbd>K</kbd> Lasso, <kbd>L</kbd> Eraser; <kbd>[</kbd> / <kbd>]</kbd> thinner / thicker; <kbd>X</kbd> swaps the color with the second color (right-click a color to make it the second one).</p>
+		<p class="muted small">Tools: <kbd>V</kbd> Pan, <kbd>N</kbd> Pen, <kbd>B</kbd> Pencil, <kbd>M</kbd> Marker, <kbd>,</kbd> Highlighter, <kbd>J</kbd> Rectangle selection, <kbd>K</kbd> Lasso, <kbd>L</kbd> Eraser; <kbd>[</kbd> / <kbd>]</kbd> thinner / thicker; <kbd>Z</kbd> / <kbd>C</kbd> previous / next color; <kbd>X</kbd> swaps the color with the second color (right-click a color to make it the second one).</p>
 		<fieldset class="hw-pressure" id="setting-hw-pressure-group">
 			<legend>Pressure calibration <span class="muted small">(this device only)</span></legend>
 			<label class="check"><input id="setting-hw-pressure" type="checkbox"${pressure.enabled ? " checked" : ""}>A pen's pressure changes the stroke's width</label>
