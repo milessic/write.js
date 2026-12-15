@@ -417,6 +417,24 @@ function themeSettingsHtml(){
 		+ (themesOrigin ? `<p class="muted small">Themes from <a id="themes-attribution" href="${themesOrigin}" target="_blank" rel="noopener">milessic-themes</a></p>` : "");
 }
 
+function colorModeSettingsHtml(){
+	// colormode.js: Auto follows the device's light/dark mode
+	if ( typeof WriteColorMode === "undefined" ) { return "" }
+	const mode = WriteColorMode.get();
+	return `<label class="color-mode-setting">Light mode
+		<select id="setting-color-mode">
+			${[["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<option value="${value}"${mode === value ? " selected" : ""}>${label}</option>`).join("")}
+		</select> <span class="muted small">(this device only)</span></label>
+	<p class="muted small">Auto follows the device's light or dark mode; Light and Dark keep the theme in that mode whatever the device is set to.</p>`;
+}
+
+function initColorModeSettings(){
+	document.getElementById("setting-color-mode")?.addEventListener("change", (e) => {
+		if ( !validateUserConsent() ) { e.target.value = WriteColorMode.get(); return }
+		WriteColorMode.set(e.target.value);
+	});
+}
+
 function initThemeSettings(){
 	const picker = document.getElementById("theme-picker");
 	if ( !picker ) { return }
@@ -433,6 +451,7 @@ function createSettingsModal(){
 	<h3>Theme</h3>
 	<div class="stack">
 		${themeSettingsHtml()}
+		${colorModeSettingsHtml()}
 	</div>
 	<h3>Editor</h3>
 	<div class="stack">
@@ -513,6 +532,7 @@ function createSettingsModal(){
 	modal.classList.add("settings-modal");
 	initSettingsSearch(modal);
 	initThemeSettings();
+	initColorModeSettings();
 	initFloatingHeadingsSettings(); // floatingheadings.js
 	if ( typeof initCloudSyncSettings !== "undefined" ) { initCloudSyncSettings() }
 	initLineNumbersSettings();

@@ -1949,6 +1949,13 @@ body.show-line-numbers .line-numbers {
 	transform: translateX(-50%);
 	width: min(320px, calc(100vw - 32px));
 }
+.color-mode-setting {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .2rem .6rem;
+}
+.color-mode-setting select { width: auto; }
 .open-links-setting {
 	display: flex;
 	flex-wrap: wrap;

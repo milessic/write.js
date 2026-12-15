@@ -3934,7 +3934,7 @@ window.addEventListener("scroll", realignAllHandwriting);
 const flushAllHandwriting = () => panes.forEach(pane => flushHandwriting(pane, true));
 window.addEventListener("pagehide", flushAllHandwriting);
 document.addEventListener("visibilitychange", () => { if ( document.visibilityState === "hidden" ) { flushAllHandwriting() } });
-new MutationObserver(redrawAllHandwriting).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+new MutationObserver(redrawAllHandwriting).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-color-mode", "class"] });
 window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", redrawAllHandwriting);
 // handwriting documents already opened before this file loaded (restored tabs)
 panes.forEach(pane => { if ( isHandwritingTab(tabById(pane.tabId)) && !tabIsLocked(tabById(pane.tabId)) ) { renderHandwriting(pane); restoreOpenPage(pane) } });
