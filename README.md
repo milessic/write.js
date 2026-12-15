@@ -65,6 +65,18 @@ The backend is [FastAPI](https://fastapi.tiangolo.com/) with authorization and l
 - copying cells gives Markdown or HTML text (Settings > Tables); HTML and Markdown tables can be pasted
 - rows can be moved with Cmd+Ctrl+Up/Down
 
+## Images
+- logged in users add images (PNG, JPEG, GIF, WebP, up to 10 MB): the toolbar's **Image**, or an image pasted or dropped onto the document; the image is kept on the server, the document keeps only its address
+- in a text document an image is a **line of its own**: under the caret's line (in its place when the line is empty), the caret goes to the line under it; Ctrl/Cmd+Z takes it away
+- in a handwriting document it is a **picture on the page**, under the ink: placed where it was pasted or dropped, else in the middle of the page in view, made smaller to fit it, and selected
+  - a selection tool selects it (a click on it, or a rectangle or a lasso around it): a drag inside **moves** it, its corners' handles **resize** it (in its proportions, Shift: freely), Delete **deletes** it; all undoable, copied and pasted like strokes
+  - the eraser leaves images, it erases only what is drawn over them
+- Markdown and HTML exports point to the server's images by their full address; once shown, an image is kept for offline use (`static/sw.js`)
+
+## Handwriting
+- the **circle of tools** (colors, tools, widths, Cut / Copy / Paste) opens with the right button, or by holding a pen (or a drawing finger) still on the canvas for 1.4 seconds
+- **Cut, Copy and Paste** (Ctrl/Cmd+X, C, V, the toolbar and the circle) go through the system clipboard: strokes copied in one tab or window of Write.JS paste in another, and an image in the clipboard is pasted as a picture (logged in). **Paste** is always on the toolbar and in the circle; where the browser doesn't let the app read the clipboard, it pastes what was last copied in the window
+
 ## Links between documents
 - every document has a hidden unique id, so **Insert Link > Write.JS doc** keeps working after the target is renamed or moved
 - a click opens the linked document, Ctrl/middle click opens it in a new browser tab
@@ -184,6 +196,11 @@ Settings > Vi mode turns on vi keybindings modeled on Neovim / VSCodeVim:
 - a shared document stays in the owner's notebook: writes go to it against its version (``409`` on a stale one) and are checked against the writer's role (``403``)
 - ``/api/shares/events`` streams the user's manifest (what is shared with them and by them, with versions) whenever it may have changed; the stream ends every 25 seconds (a server restart waits for open streams) and the browser opens it again
 
+## Images (server)
+- ``routers/images.py`` (``/api/images``), table ``user_images``: ``POST`` uploads an image (logged in, ``multipart/form-data``, field ``file``), its type is read from its first bytes (no SVG); up to 10 MB an image, 500 MB an account
+- ``GET /api/images/{id}`` serves it without logging in: the id is a random uuid, known only to who has the document (the users it is shared with, an export); cached as immutable
+- the files are on disk, in ``IMAGES_DIR`` (``.env``, default ``user_images/``); an image taken out of a document stays (an undo, a copy or another document may still use it), a deleted account takes its images with it
+
 
 ## Localizations
 - Translation files are stored as ``json`` files under ``utils/localizations/translations/``
@@ -222,6 +239,8 @@ PASSWORD_MIN_LEN=7
 PASSWORD_MAX_LEN=32
 
 MILESSIC-THEMES= milessic-themes server url, e.g. http://mbs.local:9312/ (optional, falls back to the bundled Write.js theme)
+
+IMAGES_DIR= where uploaded images are kept (optional, default user_images/ in the project)
 ```
 5. run as uvicorn ``python3 -m uvicorn main:app --reload --host 0.0.0.0 --port 8990``, you can change host or port for your needs
 

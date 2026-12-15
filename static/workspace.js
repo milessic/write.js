@@ -90,9 +90,10 @@ let treePinned = localStorage.getItem(treePinnedKey) === "true";
 // treeTab is the tab the tree shows then; toolbarSide "top" / "bottom" / "left" / "right" of the editors,
 // or "with-tabs" (stacked), "tabs-toolbar" / "toolbar-tabs" (side by side) to follow the opened documents.
 const layout = Object.assign(
-	{ treeSide: "left", tabsSide: "top", treeHidden: false, collapsedFolders: [], tocSide: "right", tocHidden: true, treeTab: "documents", toolbarSide: "top" },
+	{ treeSide: "left", tabsSide: "top", treeHidden: false, openedFolders: [], tocSide: "right", tocHidden: true, treeTab: "documents", toolbarSide: "top" },
 	readJsonSetting(layoutKey)
 );
+migrateCollapsedFolders();
 // {id, name, html, dirty}; html is only kept while a tab that isn't shown has unsaved changes
 let tabs = [];
 let tabSeq = 0;
@@ -119,6 +120,7 @@ const docSearchTray = document.getElementById("doc-search-tray");
 const docSearchInput = document.getElementById("doc-search-input");
 const docSearchList = document.getElementById("doc-search-list");
 const fileTreeSearch = document.getElementById("file-tree-search");
+const fileTreeSearchClear = document.getElementById("file-tree-search-clear");
 const tabsContainer = document.getElementById("tabs");
 const contextMenu = document.getElementById("context-menu");
 
@@ -192,9 +194,15 @@ applyOpenedDocsMode();
 document.getElementById("file-tree-new").addEventListener("click", createNewDocument);
 document.getElementById("file-tree-new-folder").addEventListener("click", () => createFolder());
 document.getElementById("file-tree-pin").addEventListener("click", toggleTreePinned);
-document.getElementById("file-tree-hide").addEventListener("click", hideFileTree);
+// closing the explorer is in its little menu (☰, toc.js)
 document.getElementById("file-tree-scrim").addEventListener("click", hideFileTree);
 fileTreeSearch.addEventListener("input", () => refreshFileTree());
+// the filter's ✕ beside it (instead of the browser's own one in the field): clears it, the field keeps the focus
+fileTreeSearchClear.addEventListener("click", () => {
+	fileTreeSearch.value = "";
+	refreshFileTree();
+	fileTreeSearch.focus();
+});
 fileTreeList.addEventListener("keydown", (e) => {
 	if ( e.key === "Escape" && selectedDocuments.size ) { clearDocumentSelection() }
 	if ( e.key === "Delete" && selectedDocuments.size ) { e.preventDefault(); deleteDocuments([...selectedDocuments]) }
@@ -221,6 +229,7 @@ setupDocking("file-tree-head", "tree");
 setupDocking("documents-tab", "tree");
 setupDocking("side-tabs", () => tocGroupedWithTree() ? "group" : "tree");
 setupLongPressMenus(fileTreeList);
+setupDocumentsTabLabel();
 setupTreeResizing();
 setupDocumentDropping();
 setupDocking("tab-grip", "tabs");
@@ -539,6 +548,23 @@ function isFileTreeVisible(){
 	return isLowWidthViewport ? document.body.classList.contains("tree-drawer-open") : !layout.treeHidden;
 }
 
+function setupDocumentsTabLabel(){
+	// "Documents" over the tree, or "Docs" when it doesn't fit next to the buttons, or the Contents tab next to it
+	// (toc.js) is cut short by it. Watched: the tabs' room (the tree resized, buttons shown or hidden), the Contents
+	// tab coming and going, and the label itself being squeezed; fitted in the next frame, not during the observing
+	const tab = document.getElementById("documents-tab");
+	const tocTab = document.getElementById("toc-tab");
+	const cut = (el) => el.scrollWidth > el.clientWidth;
+	let frame = 0;
+	const fit = () => {
+		frame = 0;
+		tab.textContent = "Documents";
+		if ( cut(tab) || cut(tocTab) ) { tab.textContent = "Docs" }
+	};
+	const observer = new ResizeObserver(() => { frame ||= requestAnimationFrame(fit) });
+	["side-tabs", "toc-tab", "documents-tab"].forEach(id => observer.observe(document.getElementById(id)));
+}
+
 function showFileTree(){
 	// the documents, not the table of contents (toc.js) the tree may have shown last
 	layout.treeTab = "documents";
@@ -576,9 +602,11 @@ function toggleFileTree(){
 function refreshFileTree(force=false){
 	const names = validateUserConsent(false) ? getDocumentNamesFromLocalStorage().sort((a, b) => a.localeCompare(b)) : null;
 	const filter = fileTreeSearch.value.trim().toLowerCase();
+	// nothing to clear: the filter's ✕ is off (however the filter changed)
+	fileTreeSearchClear.disabled = !fileTreeSearch.value;
 	// autosave calls this on every keystroke, so skip rebuilding an unchanged tree
 	const folders = names === null ? null : localStorage.getItem(foldersKey);
-	const key = JSON.stringify([names, folders, filter, getDocumentName(), layout.collapsedFolders, typeof sharedTreeSignature === "function" ? sharedTreeSignature() : ""]);
+	const key = JSON.stringify([names, folders, filter, getDocumentName(), layout.openedFolders, typeof sharedTreeSignature === "function" ? sharedTreeSignature() : ""]);
 	if ( !force && key === renderedTreeKey ) { return }
 	renderedTreeKey = key;
 	// deleted documents leave the selection
@@ -605,9 +633,10 @@ function renderDocumentTree(list, names, filter, search=false){
 	} else if ( !names.length && !readFolders().folders.length && !(typeof hasSharedItems === "function" && hasSharedItems()) ) {
 		list.append(treeMessage("You don't have any saved documents yet. Just create one :)"));
 	} else {
-		// the documents shared with the user first, in their own level-0 folder (sharing.js)
-		if ( typeof renderSharedTree === "function" ) { renderSharedTree(list) }
+		// the user's own documents first; the ones shared with the user after them, in their own level-0 folder
+		// under a ruler (sharing.js, styles.css)
 		renderFolders(list, names, search);
+		if ( typeof renderSharedTree === "function" ) { renderSharedTree(list) }
 	}
 }
 
@@ -644,7 +673,7 @@ function renderFolderLevel(list, parent, folders, byFolder, depth){
 
 function treeFolderItem(folder, folders, byFolder, depth){
 	const names = byFolder.get(folder);
-	const collapsed = layout.collapsedFolders.includes(folder);
+	const collapsed = !folderOpened(folder);
 	const li = document.createElement("li");
 	li.setAttribute("role", "treeitem");
 	li.setAttribute("aria-expanded", String(!collapsed));
@@ -866,19 +895,37 @@ function treeMessage(text, depth=0){
 	return li;
 }
 
+function migrateCollapsedFolders(){
+	// the folders were all open but the ones closed (collapsedFolders); now none is but the ones opened on this device
+	// (openedFolders, in the layout, which isn't synced): the ones that were open stay so. The shared folders' own
+	// folders aren't known yet, they start closed
+	if ( !Array.isArray(layout.collapsedFolders) ) { return }
+	const collapsed = layout.collapsedFolders;
+	delete layout.collapsedFolders;
+	if ( localStorage.getItem(layoutKey) === null ) { return }
+	// ("\u0001shared": the 🌐Shared folder, sharedRootKey, sharing.js loads later)
+	layout.openedFolders = [...readFolders().folders, "\u0001shared"].filter(f => !collapsed.includes(f));
+	// (written as it is: applying the layout needs what this script sets up after it)
+	localStorage.setItem(layoutKey, JSON.stringify(layout));
+}
+
+function folderOpened(folder){
+	// a folder (or a shared one's key, sharing.js) is open only when it was opened on this device
+	return layout.openedFolders.includes(folder);
+}
+
 function toggleFolder(folder){
-	const i = layout.collapsedFolders.indexOf(folder);
-	i === -1 ? layout.collapsedFolders.push(folder) : layout.collapsedFolders.splice(i, 1);
+	const i = layout.openedFolders.indexOf(folder);
+	i === -1 ? layout.openedFolders.push(folder) : layout.openedFolders.splice(i, 1);
 	saveLayout();
 	refreshFileTree(true);
 }
 
 function expandFolder(folder){
 	// opens the folder and the folders it is in
-	const shown = [folder, ...folderAncestors(folder)];
-	const collapsed = layout.collapsedFolders.filter(f => !shown.includes(f));
-	if ( collapsed.length !== layout.collapsedFolders.length ) {
-		layout.collapsedFolders = collapsed;
+	const shown = [folder, ...folderAncestors(folder)].filter(f => f && !layout.openedFolders.includes(f));
+	if ( shown.length ) {
+		layout.openedFolders.push(...shown);
 		saveLayout();
 	}
 }
@@ -2497,7 +2544,7 @@ function relocateFolder(folder, path){
 	store.colors = Object.fromEntries(Object.entries(store.colors).map(([f, c]) => [moved(f), c]));
 	store.searchHidden = Object.fromEntries(Object.entries(store.searchHidden).map(([f, h]) => [moved(f), h]));
 	tabs.forEach(t => t.folder = moved(t.folder || ""));
-	layout.collapsedFolders = layout.collapsedFolders.map(moved);
+	layout.openedFolders = layout.openedFolders.map(moved);
 	expandFolder(parentFolder(path));
 	saveLayout();
 	writeFolders(store);
@@ -2534,7 +2581,7 @@ function deleteFolder(folder){
 		if ( isInFolder(f, folder) ) { delete store.searchHidden[f] }
 	}
 	tabs.filter(t => isInFolder(t.folder || "", folder)).forEach(t => t.folder = "");
-	layout.collapsedFolders = layout.collapsedFolders.filter(f => !isInFolder(f, folder));
+	layout.openedFolders = layout.openedFolders.filter(f => !isInFolder(f, folder));
 	saveLayout();
 	writeFolders(store);
 	renderTabs();

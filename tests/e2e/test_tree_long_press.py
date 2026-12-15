@@ -19,6 +19,8 @@ def phone(browser, server):
 		localStorage.setItem("__userConsent__", "1");
 		storageSet("__doc__plan", "<div>plan</div>");
 		localStorage.setItem("__folders__", '{"folders": ["work"], "documents": {"plan": "work"}}');
+		// folders open only when opened on the device before (workspace.js folderOpened)
+		localStorage.setItem("__layout__", JSON.stringify({openedFolders: ["work"]}));
 	}""")
 	page.reload()
 	page.evaluate("showFileTree()")

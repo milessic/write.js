@@ -40,10 +40,6 @@ def menu(vi):
 	return vi.page.evaluate("[...document.querySelectorAll('#context-menu.menu-opened button')].map((b) => b.lastChild.textContent)")
 
 
-def menu_icons(vi):
-	return vi.page.evaluate("[...document.querySelectorAll('#context-menu.menu-opened button')].map((b) => Boolean(b.querySelector('.block-option-icon')?.innerHTML))")
-
-
 def visible(vi, selector):
 	return vi.page.evaluate(f"Boolean(document.querySelector('{selector}')?.offsetParent)")
 
@@ -102,25 +98,41 @@ def test_as_a_tab_next_to_the_documents(toc):
 	assert rows(toc) == []
 	toc.page.click("#toc-tab")
 	assert rows(toc)[:2] == ["Notes", "Chapter 1"]
-	# the tree's buttons and closing are in its little menu
+	# the documents' buttons are next to the tabs, on the documents' tab only
 	assert not visible(toc, "#file-tree-new")
-	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Close Table of Contents"]
-	toc.page.click("#context-menu >> text=Close Table of Contents")
+	toc.page.click("#documents-tab")
+	assert visible(toc, "#file-tree-new")
+	# the tree has no little menu: the Contents tab closes from its right-click menu
+	assert toc.page.locator("#side-menu-btn").count() == 0
+	toc.page.click("#toc-tab", button="right")
+	toc.page.click("#context-menu >> text=Close contents")
 	assert not visible(toc, "#toc-tab")
 	assert visible(toc, "#file-tree-list")
-	# without the tabs the buttons are back
 	assert visible(toc, "#file-tree-new")
-	assert not visible(toc, "#side-menu-btn")
 
 
-def test_little_menu_closes_the_file_explorer_from_its_tab(toc):
+def test_main_menu_toggles_the_file_explorer(toc):
 	toc.page.evaluate("setTocSide('tree'); showTreeTab('documents')")
-	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Close File Explorer"]
-	assert all(menu_icons(toc))
-	toc.page.click("#context-menu >> text=Close File Explorer")
-	assert not visible(toc, "#file-tree")
+	for shown in [False, True, False]:
+		toc.page.click("#hamburger-button")
+		toc.page.click("#open-doc-btn")
+		assert visible(toc, "#file-tree") == shown
+	# showing the contents tab: the item shows the documents, it doesn't close the tree
+	toc.page.evaluate("showFileTree(); showTreeTab('toc')")
+	toc.page.click("#hamburger-button")
+	toc.page.click("#open-doc-btn")
+	assert visible(toc, "#file-tree-list")
+
+
+def test_documents_tab_is_docs_when_it_does_not_fit(toc):
+	label = lambda: toc.page.evaluate("document.getElementById('documents-tab').textContent")
+	toc.page.evaluate("showFileTree()")
+	assert label() == "Documents"
+	toc.page.evaluate("document.getElementById('file-tree').style.setProperty('--tree-width', '8.5rem')")
+	toc.page.wait_for_function("document.getElementById('documents-tab').textContent === 'Docs'")
+	assert toc.page.evaluate("document.getElementById('documents-tab').getAttribute('aria-label')") == "Documents"
+	toc.page.evaluate("document.getElementById('file-tree').style.removeProperty('--tree-width')")
+	toc.page.wait_for_function("document.getElementById('documents-tab').textContent === 'Documents'")
 
 
 def test_vi_command_opens_it_and_keys_go_to_a_heading(toc):
@@ -155,16 +167,12 @@ def test_phones_show_it_in_the_drawer(toc):
 	assert not visible(toc, "#file-tree")
 
 
-def test_little_menu_pins_the_drawer_on_phones(toc):
+def test_pin_button_with_the_tabs_on_phones(toc):
 	toc.page.set_viewport_size({"width": 500, "height": 800})
 	toc.page.evaluate("openTableOfContents()")
-	assert not visible(toc, "#file-tree-pin")
-	toc.page.click("#side-menu-btn")
-	assert menu(toc) == ["New document", "New handwriting document", "New folder", "Pin documents open", "Close Table of Contents"]
-	toc.page.click("#context-menu >> text=Pin documents open")
+	toc.page.click("#file-tree-pin")
 	assert toc.page.evaluate("document.body.classList.contains('tree-pinned')")
-	toc.page.click("#side-menu-btn")
-	toc.page.click("#context-menu >> text=Unpin documents")
+	toc.page.click("#file-tree-pin")
 	assert not toc.page.evaluate("document.body.classList.contains('tree-pinned')")
 
 

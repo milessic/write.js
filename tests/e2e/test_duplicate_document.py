@@ -26,6 +26,8 @@ def app(browser, server):
 		storageSet("__doc__plan", "<div>plan text</div>");
 		storageSet("__doc__list", "<div>list text</div>");
 		localStorage.setItem("__folders__", folders);
+		// folders open only when opened on the device before (workspace.js folderOpened)
+		localStorage.setItem("__layout__", JSON.stringify({openedFolders: ["work"]}));
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", FOLDERS)
 	page.reload()

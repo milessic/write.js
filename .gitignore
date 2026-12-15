@@ -180,3 +180,6 @@ cython_debug/
 *.DS_Store*
 package-lock.json
 node_modules
+
+# images added to documents (routers/images.py)
+user_images/

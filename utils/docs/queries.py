@@ -436,3 +436,35 @@ shared_notebooks = {
     "meta": {"sqlite3": "SELECT meta_content, meta_version FROM user_notebooks WHERE notebook_id = ?"},
     "username": {"sqlite3": "SELECT username FROM users WHERE user_id = ?"},
 }
+
+# IMAGES (routers/images.py, static/images.js)
+# Images added to documents (a line of a text document, or a picture on a handwriting page). The file is kept on the
+# server's disk under its image_id, this row says whose it is, what it is and how big; image_id is a random uuid, the
+# document only knows its url (/api/images/{image_id}).
+create_table_user_images = {
+    "sqlite3": """
+    CREATE TABLE IF NOT EXISTS user_images (
+        image_id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    );
+    """
+}
+
+create_index_user_images_user = {
+    "sqlite3": "CREATE INDEX IF NOT EXISTS user_images_user ON user_images (user_id)"
+}
+
+user_images = {
+    "insert": {
+        "sqlite3": "INSERT INTO user_images (image_id, user_id, content_type, size, name) VALUES (?, ?, ?, ?, ?)"
+    },
+    "get": {"sqlite3": "SELECT image_id, user_id, content_type, size, name FROM user_images WHERE image_id = ?"},
+    "total_size": {"sqlite3": "SELECT COALESCE(SUM(size), 0) FROM user_images WHERE user_id = ?"},
+    "list_ids_for_user": {"sqlite3": "SELECT image_id FROM user_images WHERE user_id = ?"},
+    "delete_for_user": {"sqlite3": "DELETE FROM user_images WHERE user_id = ?"},
+}

@@ -36,6 +36,13 @@ def open_device(browser, server, user):
 	sync(page)
 	page.evaluate("closeAllModals()")  # the welcome
 	page.wait_for_function("sharingConnected", timeout=LIVE)
+	# 🌐Shared and the shared folders shown open, as if opened on this device before (workspace.js folderOpened):
+	# their keys have the server's ids in them
+	page.evaluate("""() => {
+		const opened = folderOpened;
+		window.folderOpened = (folder) => folder.startsWith(sharedRootKey) || opened(folder);
+		refreshFileTree(true);
+	}""")
 	page.user = user
 	return page
 
@@ -122,6 +129,14 @@ def test_share_dialog_and_shared_folder_in_the_tree(people):
 	# never the author's own: not in their notebook, their backup or their cloud
 	assert author.evaluate("getDocumentNamesFromLocalStorage().length") == 0
 	assert author.evaluate("Object.keys(getAllLocalStorageItems()).some(k => k.includes('shared:'))") is False
+	# the user's own documents come first, 🌐Shared after them, under a ruler
+	save(author, "mine", "<div>mine</div>")
+	assert author.evaluate("""() => {
+		const items = [...document.querySelectorAll('#file-tree-list > li')];
+		return [items[0].querySelector('.tree-label').textContent, items.at(-1).classList.contains('shared-root')];
+	}""") == ["mine", True]
+	assert author.evaluate("getComputedStyle(document.querySelector('.shared-root')).borderTopStyle") == "solid"
+	author.evaluate("storageRemove(docPrefix + 'mine'); refreshFileTree(true)")
 
 
 def test_edits_go_both_ways_live(people):

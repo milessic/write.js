@@ -195,7 +195,7 @@ function mergeTextDocument(base, mine, theirs){
 // handwriting
 function strokeMergeKey(stroke){
 	const points = typeof stroke.p === "string" ? stroke.p : encodePoints(stroke.p); // handwriting.js
-	return JSON.stringify([stroke.t, stroke.c, stroke.w, stroke.k ?? null, stroke.f ?? null, stroke.r ?? null, points]);
+	return JSON.stringify([stroke.t, stroke.c, stroke.w, stroke.k ?? null, stroke.f ?? null, stroke.r ?? null, stroke.u ?? null, points]);
 }
 
 function mergeStrokes(base, mine, theirs){

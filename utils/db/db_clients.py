@@ -322,6 +322,27 @@ class DbClient:
     def delete_script_secret(self, user_id: int, name: str) -> bool:
         return bool(len(self._execute(docs.user_script_secrets["delete"], user_id, name)))
 
+    # IMAGES - user_images (the files are on disk, routers/images.py)
+    def save_image(self, image_id: str, user_id: int, content_type: str, size: int, name: str) -> None:
+        self._execute(docs.user_images["insert"], image_id, user_id, content_type, size, name)
+
+    def get_image(self, image_id: str) -> dict | None:
+        if not len(result := self._execute(docs.user_images["get"], image_id)):
+            return None
+        r = result[0][0]
+        return {"image_id": r[0], "user_id": r[1], "content_type": r[2], "size": r[3], "name": r[4]}
+
+    def images_size(self, user_id: int) -> int:
+        r"bytes the user's images take"
+        return int(self._execute(docs.user_images["total_size"], user_id)[0][0][0])
+
+    def list_image_ids(self, user_id: int) -> list[str]:
+        rows = self._execute(docs.user_images["list_ids_for_user"], user_id)
+        return [r[0] for r in (rows[0] if rows else [])]
+
+    def delete_images_of_user(self, user_id: int) -> None:
+        self._execute(docs.user_images["delete_for_user"], user_id)
+
     # SHARING - document_shares
     SHARE_FIELDS = ("share_id", "notebook_id", "kind", "target", "user_id", "role", "shared_by")
 

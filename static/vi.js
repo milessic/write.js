@@ -696,8 +696,10 @@ function rememberSelection(){
 
 
 // text model: the editor as plain text, block boundaries and <br> are "\n"; a rule (<hr>) is a line of one ruleChar,
-// before it the DOM position before the <hr>, after it the one after (so dd, yy and p take it like any line)
+// before it the DOM position before the <hr>, after it the one after (so dd, yy and p take it like any line); an image
+// (<img>, images.js) is one imageChar on its line, the same way
 const ruleChar = "\u2500";
+const imageChar = "\ufffc";
 
 // Scrolling and selection changes reuse the model. Drain pending records as well
 // so synchronous edits in the same task cannot read an outdated model.
@@ -713,7 +715,7 @@ function textModel(editor){
 	if ( cached.observer.takeRecords().length ) { cached.model = null }
 	if ( cached.model ) { return cached.model }
 	let text = "";
-	const segments = [];   // {node, start, length, kind: "text" | "br" | "empty" | "rule"}
+	const segments = [];   // {node, start, length, kind: "text" | "br" | "empty" | "rule" | "image"}
 	let lineOpen = false;      // the current line has something on it
 	let pendingBreak = false;  // a block ended: the next content starts a new line
 	const emit = (node, kind, string) => {
@@ -744,6 +746,8 @@ function textModel(editor){
 				breakLine();
 				emit(node, "rule", ruleChar);
 				breakLine();
+			} else if ( node.tagName === "IMG" ) {
+				emit(node, "image", imageChar);
 			} else if ( blockTags.has(node.tagName) ) {
 				breakLine();
 				const count = segments.length;
@@ -800,7 +804,7 @@ function positionAt(model, index){
 		}
 		return {node: found.node, offset: Math.min(index - found.start, found.length)}
 	}
-	if ( found.kind === "br" || found.kind === "rule" ) {
+	if ( found.kind === "br" || found.kind === "rule" || found.kind === "image" ) {
 		const parent = found.node.parentNode;
 		// before the <br> is the end of its line, after it the start of the next one; the rule is between the two
 		return {node: parent, offset: [...parent.childNodes].indexOf(found.node) + (index > found.start ? 1 : 0)};
@@ -830,7 +834,7 @@ function indexAt(model, node, offset){
 }
 
 function segmentPoint(segment){
-	if ( segment.kind === "br" || segment.kind === "rule" ) {
+	if ( segment.kind === "br" || segment.kind === "rule" || segment.kind === "image" ) {
 		const parent = segment.node.parentNode;
 		return [parent, [...parent.childNodes].indexOf(segment.node)];
 	}

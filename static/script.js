@@ -160,7 +160,8 @@ document.getElementById("hamburger-menu").addEventListener("click", toggleMenu);
 // document.getElementById("export-btn").addEventListener("click", exportDocument);
 document.getElementById("save-btn").addEventListener("click", saveDocumentToLocalStorage);
 // workspace.js loads after this file, so its functions are looked up on click
-document.getElementById("open-doc-btn").addEventListener("click", () => showFileTree());
+// the explorer has no close button of its own: this item opens and closes it (workspace.js)
+document.getElementById("open-doc-btn").addEventListener("click", () => toggleFileTree());
 document.getElementById("toc-btn").addEventListener("click", () => openTableOfContents()); // toc.js
 document.getElementById("import-doc-btn").addEventListener("click", importDocument);
 applyFormattingBarSetting(); // also places Save and the menu (applyTopBarSetting)
@@ -212,6 +213,10 @@ function formatText(command) {
         document.execCommand("formatBlock", false, "code");
     } else if (command === "a"){
 		createInsertLinkModal();
+	} else if ( command === "image" ) {
+		// picked, uploaded, then added as a line (images.js)
+		insertImageIntoText();
+		return
 	} else if ( command === "script" ) {
 		// the wizard keeps the focus (scripting.js)
 		openScriptWizard();
@@ -833,7 +838,7 @@ function toggleMenu(){
 function getDocumntContentToExport(){
 	// same theme + skeleton as the app (class before id: stripImportToOnlyContent matches `id="content">`)
 	const theme = document.documentElement.dataset.theme;
-	return `<!DOCTYPE html><html data-theme="${theme}"><head><meta charset="UTF-8"><style>${getStyles()}</style>${fontStyleMark}</head><body><div class="container" id="content-container"><div class="card editor" id="content">${withoutScripts(withoutDocumentLinks(document.getElementById("editor").innerHTML))}</div></div></body></html>`;
+	return `<!DOCTYPE html><html data-theme="${theme}"><head><meta charset="UTF-8"><style>${getStyles()}</style>${fontStyleMark}</head><body><div class="container" id="content-container"><div class="card editor" id="content">${withAbsoluteImages(withoutScripts(withoutDocumentLinks(document.getElementById("editor").innerHTML)))}</div></div></body></html>`;
 }
 function exportDocument(){
 	try {
@@ -1504,6 +1509,13 @@ function getContentAsMarkdown(content = getDocumentText()){
                     case "br":
                         markdown += "\n";
                         break;
+					case "img": {
+						// the server's images by their full url (images.js)
+						const src = child.getAttribute("src") || "";
+						const url = typeof imageIdOfUrl === "function" && imageIdOfUrl(src) ? new URL(src, location.origin).href : src;
+						markdown += `![${(child.getAttribute("alt") || "").replace(/[\[\]]/g, "")}](${url})`;
+						break;
+					}
 					case "a":
 						const href = child.getAttribute("href") || "#";
 						const text = traverse(child).trim();

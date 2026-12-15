@@ -23,7 +23,7 @@ const sharingSaveDelay = 400; // typing stops this long: the document is saved (
 const sharingPushDelay = 150;
 const sharingOfflineGrace = 4000; // the live updates are gone this long: offline
 const sharingFetchChunk = 200; // MAX_FETCH in routers/notebooks.py
-const sharedRootKey = "\u0001shared"; // the 🌐Shared folder's entry in layout.collapsedFolders (workspace.js)
+const sharedRootKey = "\u0001shared"; // the 🌐Shared folder's entry in layout.openedFolders (workspace.js)
 const sharingRoles = { author: "Author", commenter: "Commenter", viewer: "Viewer" };
 const sharingRoleHints = { author: "can edit", commenter: "can comment", viewer: "can view", owner: "owner" };
 
@@ -914,7 +914,7 @@ function renderSharedTree(list){
 	// 🌐Shared: the shared folders (as their owners have them), then the documents shared one by one
 	const keys = new Set(sharedDocumentKeys());
 	if ( !sharingUser() || !keys.size && !sharing.folders.length ) { return }
-	const collapsed = layout.collapsedFolders.includes(sharedRootKey);
+	const collapsed = !folderOpened(sharedRootKey);
 	const li = document.createElement("li");
 	li.setAttribute("role", "treeitem");
 	li.setAttribute("aria-expanded", String(!collapsed));
@@ -946,7 +946,7 @@ function renderSharedTree(list){
 function sharedFolderItem(root, label, path, docs, depth, isRoot){
 	// path: the folder as its documents' folder says it ("Work/Daily"), from the shared folder's name
 	const collapseKey = `${sharedRootKey}/${root.notebook_id}/${root.path}/${path}`;
-	const collapsed = layout.collapsedFolders.includes(collapseKey);
+	const collapsed = !folderOpened(collapseKey);
 	const li = document.createElement("li");
 	li.setAttribute("role", "treeitem");
 	li.setAttribute("aria-expanded", String(!collapsed));

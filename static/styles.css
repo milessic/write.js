@@ -281,6 +281,8 @@ body.app > .topbar:has(.menu-opened) {
 }
 .toc-in-tree .toc-tab {
 	display: inline-block;
+	/* in a narrow tree it is cut short before "Docs" next to it (setupDocumentsTabLabel, workspace.js) */
+	flex-shrink: 100;
 }
 .toc-in-tree .side-tab {
 	padding: .2rem .3rem;
@@ -295,16 +297,6 @@ body.app > .topbar:has(.menu-opened) {
 .toc-in-tree .side-tab:hover {
 	color: var(--ink);
 }
-/* with the tabs, the tree's buttons and closing are in its little menu (☰) */
-.side-menu-btn {
-	display: none;
-}
-.toc-in-tree .side-menu-btn {
-	display: inline-block;
-}
-.toc-in-tree :is(#file-tree-new, #file-tree-new-handwriting, #file-tree-new-folder, #file-tree-hide, #file-tree-pin) {
-	display: none;
-}
 /* the tree showing the table of contents: the documents' parts step aside */
 .toc-body {
 	display: none;
@@ -317,7 +309,7 @@ body.app > .topbar:has(.menu-opened) {
 [data-tree-tab="toc"] .file-tree .toc-body {
 	display: block;
 }
-[data-tree-tab="toc"] .file-tree :is(#file-tree-search, #file-tree-list, #file-tree-new, #file-tree-new-handwriting, #file-tree-new-folder) {
+[data-tree-tab="toc"] .file-tree :is(#file-tree-search-row, #file-tree-list, #file-tree-new, #file-tree-new-handwriting, #file-tree-new-folder) {
 	display: none;
 }
 .toc-list {
@@ -442,8 +434,16 @@ body.app > .topbar:has(.menu-opened) {
 	letter-spacing: .04em;
 	color: var(--ink-2);
 }
+/* the filter and its clear button (✕) beside it, which takes some of the field's width */
+.file-tree-search-row {
+	display: flex;
+	align-items: center;
+	gap: .25rem;
+}
 #file-tree-search {
-	width: 100%;
+	flex: 1;
+	min-width: 0;
+	width: auto;
 	/* a narrow panel cuts the placeholder short with an ellipsis: "Filter docume…" */
 	text-overflow: ellipsis;
 }
@@ -461,8 +461,19 @@ body.app > .topbar:has(.menu-opened) {
 	min-height: 0;
 	overflow-y: auto;
 }
+/* 🌐Shared comes after the user's own documents, a ruler above it (sharing.js) */
+.tree > .shared-root {
+	margin-top: .4rem;
+	padding-top: .4rem;
+	border-top: 1px solid var(--line-strong);
+}
+.tree > .shared-root:first-child {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
 /* a thin line after each top-level folder, separating it from what follows */
-.tree > [data-folder]:not(:last-child) {
+.tree > [data-folder]:not(:last-child, :has(+ .shared-root)) {
 	border-bottom: 1px solid var(--line);
 }
 .tree-row {
@@ -1350,6 +1361,10 @@ body.no-topbar > .topbar {
 	padding: .75rem 16px .25rem;
 	background: var(--page);
 }
+/* the formatting toolbar's buttons and icons a little smaller than the theme's (90%), its menus with them */
+#sub-bar .toolbar-bar {
+	zoom: .9;
+}
 .format-bar[hidden] {
 	display: none;
 }
@@ -1719,6 +1734,19 @@ body.show-line-numbers .line-numbers {
 }
 :where(.editor, #content, .compare-view) :is(h1, h2, h3, h4, p, div, ul, ol, pre, hr) {
 	margin-top: .3rem;
+}
+/* an image (images.js) is a line of its own: as wide as the text at most, not taller than most of the screen */
+:where(.editor, #content, .compare-view) img {
+	max-width: 100%;
+	max-height: 70vh;
+	width: auto;
+	height: auto;
+	vertical-align: bottom;
+	border-radius: var(--radius-sm, 4px);
+}
+.editor:focus-within img:hover {
+	outline: 1px solid color-mix(in srgb, var(--accent, #1e5bd8) 50%, transparent);
+	outline-offset: 2px;
 }
 /* a rule (---) is a line of its own: as tall as a line of text, drawn across its middle, as wide as the text.
    --rule-height is the editor's line height, in px (registered, so 1lh is resolved on .editor and inherited as is:
@@ -3550,6 +3578,50 @@ body:not(.handwriting-focused) .hw-float-bar {
 .hw-surface.selecting.over-selection {
 	cursor: move;
 }
+/* Paste where the page can't read the clipboard (handwriting.js): the system's Paste goes into it */
+.hw-paste-box {
+	position: fixed;
+	z-index: 1001;
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 6px;
+	width: min(320px, calc(100vw - 16px));
+	padding: 8px;
+	color: var(--ink);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--radius, 8px);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+}
+.hw-paste-target {
+	min-height: 64px;
+	padding: 8px;
+	border: 1px dashed var(--line);
+	border-radius: var(--radius-sm, 4px);
+	outline: none;
+	-webkit-user-select: text;
+	user-select: text;
+	-webkit-touch-callout: default;
+	caret-color: transparent;
+}
+.hw-paste-target:focus {
+	border-color: var(--accent);
+}
+.hw-paste-target:empty::before {
+	content: attr(data-placeholder);
+	color: var(--muted, gray);
+	pointer-events: none;
+}
+.hw-paste-last {
+	grid-column: 1 / -1;
+}
+/* a selected image's corners (handwriting.js) */
+.hw-surface.selecting.over-resize-nwse {
+	cursor: nwse-resize;
+}
+.hw-surface.selecting.over-resize-nesw {
+	cursor: nesw-resize;
+}
 .hw-tool-btn.has-selection,
 .hw-radial-tool.has-selection {
 	position: relative;
@@ -3575,7 +3647,7 @@ body:not(.handwriting-focused) .hw-float-bar {
 .hw-sheet-options[hidden] {
 	display: none;
 }
-/* the circle's "Realign pen" and "Save", just under it */
+/* the circle's "Realign pen", "Image" and "Save", just under it */
 .hw-radial-actions {
 	position: absolute;
 	left: 50%;
@@ -3891,7 +3963,4 @@ body:not(.handwriting-has-selection) #sub-bar .hw-selection-tool,
 .hw-radial-actions.hw-radial-edit {
 	top: auto;
 	bottom: calc(100% + 8px);
-}
-body:not(.handwriting-has-clipboard) #sub-bar .hw-paste-tool {
-	display: none !important;
 }

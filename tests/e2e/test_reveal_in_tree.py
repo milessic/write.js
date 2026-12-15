@@ -24,7 +24,7 @@ def app(browser, server):
 		for ( let i = 0; i < 40; i++ ) { storageSet("__doc__filler " + String(i).padStart(2, "0"), "<div>x</div>") }
 		storageSet("__doc__plan", "<div>plan text</div>");
 		localStorage.setItem("__folders__", JSON.stringify(folders));
-		localStorage.setItem("__layout__", JSON.stringify({collapsedFolders: ["work", "work/deep"]}));
+		localStorage.setItem("__layout__", JSON.stringify({openedFolders: ["aaa"]}));
 		localStorage.setItem("__lastOpened__", "plan");
 	}""", FOLDERS)
 	page.reload()
@@ -61,7 +61,26 @@ def test_a_filter_hiding_it_is_cleared(app):
 
 
 def test_nothing_happens_with_the_tree_hidden(app):
-	app.click("#file-tree-hide")
+	app.click("#hamburger-button")
+	app.click("#open-doc-btn")
 	app.locator("#tabs .tab").filter(has_text="plan").dblclick()
 	assert app.evaluate("layout.treeHidden")
-	assert app.evaluate("layout.collapsedFolders") == ["work", "work/deep"]
+	assert app.evaluate("layout.openedFolders") == ["aaa"]
+
+
+def test_the_filters_clear_button_clears_it(app):
+	assert app.is_disabled("#file-tree-search-clear")
+	app.fill("#file-tree-search", "plan")
+	assert app.is_enabled("#file-tree-search-clear")
+	assert plan_row(app).count() == 1
+	app.click("#file-tree-search-clear")
+	assert app.input_value("#file-tree-search") == ""
+	assert app.evaluate("document.activeElement.id") == "file-tree-search"
+	assert app.is_disabled("#file-tree-search-clear")
+	# the tree again: the document is in its collapsed folder
+	assert plan_row(app).count() == 0
+	assert app.locator('#file-tree-list > [data-folder="aaa"]').count() == 1
+
+
+def test_the_explorer_has_no_close_button(app):
+	assert app.locator("#file-tree-hide").count() == 0

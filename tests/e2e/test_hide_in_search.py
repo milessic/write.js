@@ -22,6 +22,8 @@ def app(browser, server):
 		localStorage.setItem("__topBar__", "1"); // the top bar with the name field (off by default)
 		for ( const name of ["plan", "notes", "list", "loose"] ) { storageSet("__doc__" + name, `<div>${name}</div>`) }
 		localStorage.setItem("__folders__", folders);
+		// folders open only when opened on the device before (workspace.js folderOpened)
+		localStorage.setItem("__layout__", JSON.stringify({openedFolders: ["work", "work/projects", "home"]}));
 		localStorage.setItem("__lastOpened__", "loose");
 	}""", FOLDERS)
 	page.reload()

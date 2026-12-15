@@ -152,30 +152,6 @@ function tocPanelMenuItems(){
 	];
 }
 
-function sideMenuItems(){
-	// the tree's little menu while the table of contents is a tab in it: its buttons with their icons, and closing the tab shown
-	const toc = tocInTree() && layout.treeTab === "toc";
-	const icon = (id) => document.getElementById(id).innerHTML;
-	return [
-		{ label: "New document", icon: icon("file-tree-new"), action: createNewDocument },
-		{ label: "New handwriting document", icon: icon("file-tree-new-handwriting"), action: () => createNewHandwritingDocument() }, // handwriting.js
-		{ label: "New folder", icon: icon("file-tree-new-folder"), action: () => createFolder() },
-		// pinning only matters where the tree is a drawer (phones and tablets)
-		...(narrowScreen.matches ? [{ label: treePinned ? "Unpin documents" : "Pin documents open", icon: icon("file-tree-pin"), action: toggleTreePinned }] : []),
-		null,
-		...(toc ? [{ label: "Close Table of Contents", icon: icon("file-tree-hide"), action: closeTableOfContents }] : []),
-		...(!toc ? [{ label: "Close File Explorer", icon: icon("file-tree-hide"), action: hideFileTree }] : []),
-	];
-}
-
-function openSideMenu(e){
-	// the menu opens under the button; the click mustn't reach the document, which closes menus
-	e.stopPropagation();
-	const rect = e.currentTarget.getBoundingClientRect();
-	openContextMenu({ clientX: rect.left, clientY: rect.bottom + 2, defaultPrevented: false, preventDefault(){} }, sideMenuItems());
-}
-
-
 // the list
 function scheduleToc(){
 	if ( tocFrame || !tocShown() ) { return }
@@ -582,7 +558,6 @@ function initTocSettings(){
 
 document.getElementById("documents-tab").addEventListener("click", () => showTreeTab("documents"));
 document.getElementById("toc-tab").addEventListener("click", () => showTreeTab("toc"));
-document.getElementById("side-menu-btn").addEventListener("click", openSideMenu);
 document.getElementById("toc-hide").addEventListener("click", closeTableOfContents);
 document.getElementById("doc-window-toc-hide").addEventListener("click", closeTableOfContents);
 for ( const id of ["toc-tab", "toc-panel"] ) {

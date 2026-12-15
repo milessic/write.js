@@ -22,6 +22,7 @@ from utils.auth.models import (
 from utils.auth.utils import *
 from utils.auth.validators import *
 from utils.controller import controller as c
+from routers.images import delete_user_images
 from utils.auth.exceptions import *
 
 from utils.templates.mailing import render_mail
@@ -544,6 +545,7 @@ async def delete_user(
         c.db.delete_user(username, user_id)
         # delete notebooks and all other things
         c.db.delete_user_content(user_id)
+        delete_user_images(user_id)
         response.delete_cookie("refresh_token")
         response.delete_cookie("access_token")
         return {"detail": "deleted"}

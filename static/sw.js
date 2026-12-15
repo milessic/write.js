@@ -4,7 +4,8 @@
  *  - the page "/" is network-first, the last good render is the offline fallback
  *  - assets are served from cache and refreshed in the background; they are versioned by content hash (?v=, utils/static_files.py),
  *    so a changed file is a new URL and old versions get pruned
- *  - /api is never touched
+ *  - /api is never touched, but for the images of documents (/api/images/{id}, routers/images.py): an image never
+ *    changes, it is kept once it was shown and served from the cache, offline too
  */
 const CACHE = "writejs-v2";
 const PAGE = "/";
@@ -41,6 +42,10 @@ self.addEventListener("fetch", (event) => {
 		return
 	}
 	if ( sameOrigin ) {
+		if ( url.pathname.startsWith("/api/images/") ) {
+			event.respondWith(cacheFirst(request));
+			return
+		}
 		if ( url.pathname.startsWith("/api/") ) { return }
 		if ( url.pathname.startsWith("/static/") || url.pathname === "/favicon.svg" ) {
 			event.respondWith(staleWhileRevalidate(event, request));
@@ -78,6 +83,15 @@ async function staleWhileRevalidate(event, request) {
 		return cached
 	}
 	return network
+}
+
+async function cacheFirst(request) {
+	const cache = await caches.open(CACHE);
+	const cached = await cache.match(request, { ignoreVary: true });
+	if ( cached ) { return cached }
+	const resp = await fetch(request);
+	if ( resp.ok ) { cache.put(request, resp.clone()) }
+	return resp
 }
 
 function isCacheablePage(resp) {

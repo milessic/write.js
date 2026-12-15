@@ -43,12 +43,13 @@ def test_in_a_row_when_they_fit(app):
 
 def test_chain_options_first_then_tools_then_icons(app):
 	# Options collapses first, Tools only when that isn't enough, then both are only icons
-	for width, step in [(800, "tb-hw-options-group"), (700, "tb-hw-options-group,tb-hw-tools-group"),
+	# (the toolbar always has Paste and the image's button; at 90% of the theme's size)
+	for width, step in [(770, "tb-hw-options-group"), (700, "tb-hw-options-group,tb-hw-tools-group"),
 			(420, "tb-hw-options-group,tb-hw-tools-group+tight"), (1400, "")]:
 		app.set_viewport_size({"width": width, "height": 800})
 		app.wait_for_function(f"({STEP})() === {step!r}")
 		assert not app.evaluate(WRAPS)
-	app.set_viewport_size({"width": 800, "height": 800})
+	app.set_viewport_size({"width": 770, "height": 800})
 	app.wait_for_function(f"({STEP})() === 'tb-hw-options-group'")
 	# the tools stay in the row, the Options button where the options were
 	assert app.locator("[data-hw-tool='pencil']").is_visible()
