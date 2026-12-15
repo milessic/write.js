@@ -1892,13 +1892,15 @@ function closeTabsTray(){
 function renderTabsTrayLabel(){
 	// the focused document's name on the ☰ button, and how many are opened
 	const tab = getActiveTab();
-	const label = tab ? tabLabel(tab) + (tab.dirty ? " ●" : "") : untitledTabLabel;
+	const label = tab ? tabLabel(tab) : untitledTabLabel;
+	// the unsaved dot always keeps its room, only shown or hidden: the button doesn't change size with it
+	document.getElementById("tabs-tray-dirty").classList.toggle("shown", Boolean(tab?.dirty));
+	document.getElementById("tabs-tray-btn").title = `Opened documents (${tabs.length}): ${label}` + (tab?.dirty ? " (unsaved)" : "");
 	const labelEl = document.getElementById("tabs-tray-label");
 	if ( labelEl.textContent === label ) { return }
 	labelEl.textContent = label;
 	// its length changes the room the handwriting tools have (handwriting.js)
 	if ( document.body.classList.contains("tabs-hamburger") && typeof fitHandwritingToolbar !== "undefined" ) { fitHandwritingToolbar() }
-	document.getElementById("tabs-tray-btn").title = `Opened documents (${tabs.length}): ${label}`;
 }
 
 function revealActiveTab(){

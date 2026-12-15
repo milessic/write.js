@@ -646,6 +646,18 @@ body.tabs-hamburger .tabs-tray-btn {
 @media (max-width: 999px) {
 	.tabs-tray-label { max-width: 8rem; }
 }
+/* the unsaved dot: its room is always kept, so the button doesn't change size when the document is edited or saved */
+.tabs-tray-dirty {
+	flex: none;
+	display: inline-block;
+	width: .7em;
+	font-size: .6rem;
+	text-align: center;
+	visibility: hidden;
+}
+.tabs-tray-dirty.shown {
+	visibility: visible;
+}
 .tabs-tray > .tabs {
 	display: none;
 	position: absolute;
@@ -3017,6 +3029,57 @@ body.handwriting-focused #sub-bar .text-tool {
 	border: 1px solid var(--line-strong);
 	background: none;
 }
+/* the color over its second color (as in Krita or Photoshop) */
+.hw-swatch-pair {
+	position: relative;
+	display: inline-block;
+	width: 1.35rem;
+	height: 1.35rem;
+	vertical-align: middle;
+}
+.hw-swatch-pair .hw-swatch-preview {
+	position: absolute;
+	width: .9rem;
+	height: .9rem;
+}
+.hw-swatch-pair .hw-color2-swatch[hidden] {
+	display: none;
+}
+.hw-swatch-pair #tb-hw-color-swatch {
+	top: 0;
+	left: 0;
+	box-shadow: 0 0 0 1.5px var(--surface);
+}
+.hw-swatch-pair .hw-color2-swatch {
+	right: 0;
+	bottom: 0;
+}
+.hw-swatch-pair .hw-color2-swatch[hidden] + #tb-hw-color-swatch {
+	top: .225rem;
+	left: .225rem;
+}
+.hw-color2-row {
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+}
+.hw-color2-row > span:first-child {
+	flex: 1;
+}
+.hw-color2-row .hw-color2-swatch[hidden] {
+	display: none;
+}
+.hw-color2-row input {
+	width: 2.5rem;
+	height: 1.6rem;
+	padding: 0;
+	border: 1px solid var(--line-strong);
+	background: none;
+}
+.hw-swatch.second:not([aria-selected="true"]) {
+	outline: 2px dashed var(--line-strong);
+	outline-offset: 2px;
+}
 .hw-width-dot {
 	display: inline-block;
 	width: var(--dot);
@@ -3816,4 +3879,12 @@ body:not(.handwriting-has-selection) #sub-bar .hw-selection-tool,
 #tb-hw-options-group .hw-group-menu .block-select-menu {
 	left: auto;
 	right: 0;
+}
+/* the circle's Cut, Copy and Paste, just above it (handwriting.js) */
+.hw-radial-actions.hw-radial-edit {
+	top: auto;
+	bottom: calc(100% + 8px);
+}
+body:not(.handwriting-has-clipboard) #sub-bar .hw-paste-tool {
+	display: none !important;
 }

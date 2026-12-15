@@ -476,10 +476,12 @@ const handwritingState = loadHandwritingState();
 function loadHandwritingState(){
 	// lastPen: the pen a color or a width goes to while the eraser or a selection tool is in use
 	// shape: the shapes' own settings; their border's color and width are colors.shape and widths.shape
-	const state = { tool: "ballpen", lastPen: "ballpen", colors: { shape: "ink" }, widths: { shape: "M" },
+	// colors2: each pen's second color (as in Krita or Photoshop), swapped with its color by X
+	const state = { tool: "ballpen", lastPen: "ballpen", colors: { shape: "ink" }, colors2: { shape: "#d32f2f" }, widths: { shape: "M" },
 		shape: { fill: "none", radius: 0, align: true, snap: 10 } };
 	for ( const tool of Object.keys(handwritingTools) ) {
 		state.colors[tool] = tool === "highlighter" ? handwritingHighlights[0] : "ink";
+		state.colors2[tool] = tool === "highlighter" ? handwritingHighlights[1] : "#d32f2f";
 		state.widths[tool] = "M";
 	}
 	try {
@@ -493,6 +495,7 @@ function loadHandwritingState(){
 		if ( Number.isFinite(shape.snap) && shape.snap >= 0 ) { state.shape.snap = shape.snap }
 		for ( const tool of [...Object.keys(handwritingTools), "shape"] ) {
 			if ( validHandwritingColor(saved.colors?.[tool]) ) { state.colors[tool] = saved.colors[tool] }
+			if ( validHandwritingColor(saved.colors2?.[tool]) ) { state.colors2[tool] = saved.colors2[tool] }
 			if ( saved.widths?.[tool] in handwritingWidths ) { state.widths[tool] = saved.widths[tool] }
 		}
 	} catch ( err ) {}
@@ -562,6 +565,34 @@ function setHandwritingColor(color, merge=false){
 	handwritingState.colors[penOfTool()] = color;
 	saveHandwritingState();
 	renderHandwritingToolbar();
+}
+
+function setHandwritingColor2(color){
+	// the second color of the pen in use (or the last pen); a selection keeps its own
+	if ( !validHandwritingColor(color) ) { return }
+	handwritingState.colors2[penOfTool()] = color;
+	saveHandwritingState();
+	renderHandwritingToolbar();
+}
+
+function swapHandwritingColors(){
+	// X: the pen's color and its second color change places; with the eraser or Pan the pen comes back
+	if ( handwritingState.tool === "eraser" || handwritingState.tool === "pan" ) { handwritingState.tool = handwritingState.lastPen }
+	const pen = penOfTool();
+	const { colors, colors2 } = handwritingState;
+	[colors[pen], colors2[pen]] = [colors2[pen], colors[pen]];
+	saveHandwritingState();
+	renderHandwritingToolbar();
+}
+
+function stepHandwritingWidth(step){
+	// [ and ]: the next width down or up (S, M, L)
+	const names = Object.keys(handwritingWidths);
+	const pane = selectionPane();
+	const current = pane ? selectionStyle(pane.hw.selection).w : handwritingState.tool === "eraser" || handwritingState.tool === "pan" ? null : handwritingState.widths[penOfTool()];
+	const index = names.indexOf(current ?? handwritingState.widths[penOfTool()]);
+	const next = names[Math.max(0, Math.min(names.length - 1, (index < 0 ? 1 : index) + step))];
+	if ( next !== current ) { setHandwritingWidth(next) }
 }
 
 function setHandwritingWidth(width){
@@ -661,7 +692,10 @@ function buildHandwritingSurface(pane, hw){
 	surface.addEventListener("pointerup", (e) => handwritingPointerUp(pane, e));
 	surface.addEventListener("pointercancel", (e) => handwritingPointerUp(pane, e, true));
 	// the pen out of its hover range (or off the canvas): its preview goes
-	surface.addEventListener("pointerleave", (e) => { if ( e.pointerType === "pen" ) { clearPenHover(pane) } });
+	surface.addEventListener("pointerleave", (e) => {
+		if ( e.pointerType === "pen" ) { clearPenHover(pane) }
+		hw.pointerAt = null;
+	});
 	surface.addEventListener("keydown", (e) => handwritingKeydown(pane, e));
 	surface.addEventListener("wheel", (e) => handwritingWheel(pane, e), { passive: false });
 	// the surface clips, it never scrolls itself: an offset of its own (Safari scrolls an overflow: hidden element
@@ -1502,9 +1536,10 @@ function handwritingPointerDown(pane, e){
 	const page = pageAt(hw, at);
 	// between the pages: nothing to draw on
 	if ( !page ) { return }
-	// a shared document only read, or a locked page: a drag moves the canvas
+	// a shared document only read, or a locked page: a drag moves the canvas; a selection tool still selects (to copy)
 	const refused = handwritingReadOnly(pane) ? "" : pageLocked(page) ? pageLockedMessage(page) : null;
-	if ( refused !== null ) {
+	const selectOnly = refused !== null && isSelectTool(handwritingState.tool);
+	if ( refused !== null && !selectOnly ) {
 		if ( refused ) { createNotification(refused, "warning", notificationTimeoutShort) }
 		if ( e.pointerType === "touch" ) { return }
 		e.preventDefault();
@@ -1519,7 +1554,7 @@ function handwritingPointerDown(pane, e){
 	setCurrentPage(hw, hw.doc.pages.indexOf(page));
 	// the pen's eraser end, its eraser button or its barrel button (reported as the right button)
 	const penButton = e.pointerType === "pen" && (e.button === 2 || (e.buttons & 2));
-	if ( handwritingState.tool === "eraser" || (e.buttons & 32) || e.button === 5 || penButton ) {
+	if ( !selectOnly && (handwritingState.tool === "eraser" || (e.buttons & 32) || e.button === 5 || penButton) ) {
 		hw.erasing = { removed: [], last: at };
 		eraseAt(pane, at, at);
 		return;
@@ -1542,6 +1577,8 @@ function handwritingPointerMove(pane, e){
 	const hw = pane.hw;
 	if ( !hw ) { return }
 	if ( handwritingDebugOn() ) { noteHandwritingPointer(pane, e) }
+	// where a paste lands (pasteHandwriting)
+	if ( e.pointerType !== "touch" ) { hw.pointerAt = surfacePoint(pane, e) }
 	if ( hw.dragPan?.pointerId === e.pointerId ) {
 		hw.scroll.scrollBy(hw.dragPan.x - e.clientX, hw.dragPan.y - e.clientY);
 		Object.assign(hw.dragPan, { x: e.clientX, y: e.clientY });
@@ -1730,7 +1767,8 @@ function startSelecting(pane, page, at){
 	const local = pagePoint(page, at, 0);
 	const selection = hw.selection;
 	if ( selection && selection.page === page && pointInBox(local, selection.box) ) {
-		hw.moving = { from: local, dx: 0, dy: 0 };
+		// (a locked page, a document only read: they stay where they are)
+		hw.moving = { from: local, dx: 0, dy: 0, fixed: selectionFixed(pane) };
 		drawHandwriting(pane); // without the selected strokes, the live canvas draws them where they go
 	} else {
 		if ( selection ) { clearSelection(pane) }
@@ -1741,7 +1779,13 @@ function startSelecting(pane, page, at){
 
 function moveSelecting(pane, at){
 	const hw = pane.hw;
-	if ( hw.moving ) {
+	if ( hw.moving?.fixed ) {
+		const local = pagePoint(hw.selection.page, at, 0);
+		if ( !hw.moving.warned && Math.hypot(local[0] - hw.moving.from[0], local[1] - hw.moving.from[1]) > 4 ) {
+			hw.moving.warned = true;
+			createNotification(hw.moving.fixed, "warning", notificationTimeoutShort);
+		}
+	} else if ( hw.moving ) {
 		const local = pagePoint(hw.selection.page, at, 0);
 		hw.moving.dx = round1(local[0] - hw.moving.from[0]);
 		hw.moving.dy = round1(local[1] - hw.moving.from[1]);
@@ -1755,6 +1799,13 @@ function moveSelecting(pane, at){
 		}
 	}
 	scheduleLiveStroke(pane);
+}
+
+function selectionFixed(pane){
+	// why the selection can be copied but not changed (moved, cut, deleted), "" when it can
+	const page = pane?.hw?.selection?.page;
+	if ( !page ) { return "" }
+	return handwritingReadOnly(pane) ? "This document is read-only" : pageLocked(page) ? pageLockedMessage(page) : "";
 }
 
 function finishSelecting(pane, cancelled=false){
@@ -1855,6 +1906,8 @@ function deleteSelection(pane){
 	const hw = pane?.hw;
 	const selection = hw?.selection;
 	if ( !selection ) { return }
+	const fixed = selectionFixed(pane);
+	if ( fixed ) { return createNotification(fixed, "warning", notificationTimeoutShort) }
 	const removed = [];
 	for ( const stroke of [...selection.strokes] ) {
 		const index = selection.page.strokes.indexOf(stroke);
@@ -1864,6 +1917,161 @@ function deleteSelection(pane){
 	}
 	clearSelection(pane);
 	if ( removed.length ) { recordHandwriting(pane, { erase: removed }) }
+}
+
+// copy, cut and paste of the selection: the strokes go to handwritingClipboard (any handwriting document of this
+// window) and, through the copy and cut events, to the system clipboard as handwritingClipboardType (another tab or
+// window of Write.JS pastes them). A paste lands under the pointer when it is over a page, else where the strokes
+// were (a bit lower and to the right on the page they came from); the pasted strokes are the selection, undoable
+const handwritingClipboardType = "application/x-writejs-strokes";
+let handwritingClipboard = null;
+let handwritingClipboardJson = "";
+
+function cloneStroke(stroke){
+	const { t, c, w, k, f, r } = stroke;
+	const copy = { t, c, w, p: stroke.p.map(point => [...point]) };
+	if ( t === "shape" ) { Object.assign(copy, { k }, f ? { f } : {}, r ? { r } : {}) }
+	return copy;
+}
+
+function copySelection(pane=focusedPane){
+	// the selection into the clipboard; its JSON for the system clipboard, null without a selection
+	const selection = pane?.hw?.selection;
+	if ( !selection ) { return null }
+	const page = selection.page;
+	// in the order they are drawn in
+	const strokes = page.strokes.filter(s => selection.strokes.has(s)).map(cloneStroke);
+	handwritingClipboard = { strokes, pageId: page.id, pastes: 0 };
+	renderHandwritingToolbar();
+	return JSON.stringify({ v: 1, pageId: page.id, strokes: strokes.map(s => ({ ...s, p: encodePoints(s.p) })) });
+}
+
+function cutSelection(pane=focusedPane){
+	const hw = pane?.hw;
+	if ( !hw?.selection ) { return null }
+	const refused = selectionFixed(pane);
+	if ( refused ) {
+		createNotification(refused, "warning", notificationTimeoutShort);
+		return null;
+	}
+	const json = copySelection(pane);
+	deleteSelection(pane);
+	return json;
+}
+
+function parseClipboardStrokes(json){
+	// handwritingClipboardType's data: a clipboard, null when it isn't strokes
+	try {
+		const data = JSON.parse(json);
+		const strokes = cleanStrokes((data?.strokes || []).map(s => typeof s?.p === "string" ? { ...s, p: decodePoints(s.p) } : s))
+			.filter(s => s.t in handwritingTools || s.t === "shape")
+			.map(cloneStroke);
+		return strokes.length ? { strokes, pageId: typeof data.pageId === "string" ? data.pageId : null, pastes: 0 } : null;
+	} catch {
+		return null;
+	}
+}
+
+function pasteHandwriting(pane=focusedPane, clipboard=handwritingClipboard, at=null, underPointer=true){
+	// clipboard's strokes onto a page; at: a point on the surface to put them under (else the pointer's, when
+	// underPointer)
+	const hw = pane?.hw;
+	if ( !hw || !clipboard?.strokes.length ) { return false }
+	if ( !at && underPointer ) { at = hw.pointerAt }
+	const under = at ? pageAt(hw, at) : null;
+	const page = under || hw.doc.pages[currentPageIndex(hw)];
+	if ( !page ) { return false }
+	if ( handwritingReadOnly(pane) || pageLocked(page) ) {
+		createNotification(handwritingReadOnly(pane) ? "This document is read-only" : pageLockedMessage(page), "warning", notificationTimeoutShort);
+		return false;
+	}
+	const strokes = clipboard.strokes.map(cloneStroke);
+	strokes.forEach(strokeBounds);
+	const box = selectionBox(strokes);
+	let dx = 0, dy = 0;
+	if ( under ) {
+		const [x, y] = pagePoint(page, at, 0);
+		dx = x - (box.x0 + box.x1) / 2;
+		dy = y - (box.y0 + box.y1) / 2;
+	} else if ( clipboard.pageId === page.id ) {
+		clipboard.pastes += 1;
+		dx = dy = 16 * clipboard.pastes;
+	}
+	// on a sheet: inside it, as far as it fits
+	const size = isSheet(hw.doc.paper) ? pageSize(hw.doc.paper) : null;
+	const fit = (low, high, shift, max) => {
+		if ( high + shift > max ) { shift = max - high }
+		if ( low + shift < 0 ) { shift = -low }
+		return shift;
+	};
+	if ( size ) {
+		dx = fit(box.x0, box.x1, dx, size.w);
+		dy = fit(box.y0, box.y1, dy, size.h);
+	} else {
+		dx = Math.max(dx, -box.x0);
+		dy = Math.max(dy, -box.y0);
+	}
+	shiftStrokes(strokes, round1(dx), round1(dy));
+	if ( hw.selection ) { clearSelection(pane) }
+	page.strokes.push(...strokes);
+	recordHandwriting(pane, { place: { page, strokes } });
+	if ( !page.strokes.includes(strokes[0]) ) { return false } // refused, taken back
+	setCurrentPage(hw, hw.doc.pages.indexOf(page));
+	// selected, to be moved where they go
+	if ( !isSelectTool(handwritingState.tool) ) { setHandwritingTool("select-rect") }
+	hw.selection = { page, strokes: new Set(strokes), box: selectionBox(strokes) };
+	drawHandwriting(pane);
+	drawLiveStroke(pane);
+	renderHandwritingToolbar();
+	renderHandwritingRadial();
+	return true;
+}
+
+function handwritingClipboardEvent(pane, e){
+	// copy, cut and paste on the canvas: the system clipboard too
+	const hw = pane.hw;
+	if ( !hw ) { return }
+	clearTimeout(hw.clipboardFallback);
+	hw.clipboardFallback = null;
+	// (nothing else takes them: not the text left selected in another pane)
+	e.preventDefault();
+	e.stopPropagation();
+	if ( e.type === "paste" ) {
+		const json = e.clipboardData?.getData(handwritingClipboardType);
+		// strokes from another tab or window; the window's own (with its count of pastes) when they are the same
+		if ( json && json !== handwritingClipboardJson ) {
+			const parsed = parseClipboardStrokes(json);
+			if ( parsed ) { handwritingClipboard = parsed; handwritingClipboardJson = json }
+		}
+		pasteHandwriting(pane);
+		return;
+	}
+	const json = e.type === "cut" ? cutSelection(pane) : copySelection(pane);
+	if ( !json ) { return }
+	handwritingClipboardJson = json;
+	e.clipboardData?.setData(handwritingClipboardType, json);
+}
+
+// (on the document: the browser sends them to the text selection, or the body, not to the canvas that has focus)
+for ( const type of ["copy", "cut", "paste"] ) {
+	document.addEventListener(type, (e) => {
+		const pane = typeof panes !== "undefined" && panes.find(p => p.hw && p.hw.surface === document.activeElement);
+		if ( pane ) { handwritingClipboardEvent(pane, e) }
+	}, true);
+}
+
+function handwritingClipboardKey(pane, key){
+	// Ctrl+C, X, V: the copy, cut and paste events do it (handwritingClipboardEvent); where the browser doesn't send
+	// them for a canvas (Safari), the window's own clipboard does
+	const hw = pane.hw;
+	clearTimeout(hw.clipboardFallback);
+	hw.clipboardFallback = setTimeout(() => {
+		hw.clipboardFallback = null;
+		if ( pane.hw !== hw ) { return }
+		if ( key === "c" ) { copySelection(pane) }
+		else if ( key === "x" ) { cutSelection(pane) }
+		else { pasteHandwriting(pane) }
+	}, 60);
 }
 
 function setSelectionBrush(tool, pane=selectionPane()){
@@ -1876,6 +2084,11 @@ function restyleSelection(pane, { t, c, w }, merge=false){
 	// color picker as it is dragged, one step with the change before it
 	const hw = pane.hw;
 	const selection = hw.selection;
+	const fixed = selectionFixed(pane);
+	if ( fixed ) {
+		createNotification(fixed, "warning", notificationTimeoutShort);
+		return renderHandwritingRadial();
+	}
 	const width = w ? handwritingWidths[w] : null;
 	const style = (stroke) => ({ t: stroke.t, c: stroke.c, w: stroke.w || 1 });
 	const last = hw.undo.at(-1);
@@ -2126,7 +2339,7 @@ function pointToSegment(p, a, b){
 }
 
 // changes: kept, undoable, saved. A change is {add, page}, {erase: [{stroke, page, index}]}, {move: {page, strokes, dx, dy}},
-// {restyle: [{stroke, from: {t, c, w}, to: {t, c, w}}]}, {rename: {page, from, to}},
+// {place: {page, strokes}} (pasted), {restyle: [{stroke, from: {t, c, w}, to: {t, c, w}}]}, {rename: {page, from, to}},
 // {pages: [before, after]} (pages added, deleted, cloned, moved) or {paper: [before, after]}
 function handwritingReadOnly(pane){
 	// a shared document the user only reads or comments, or any shared one while offline (sharing.js)
@@ -2173,7 +2386,7 @@ function handwritingChangeRefused(pane, change){
 	// why the user can't make the change, "" when they can
 	if ( handwritingReadOnly(pane) ) { return "This document is read-only" }
 	const hw = pane.hw;
-	const touched = [change.page, change.move?.page, change.rename?.page, ...(change.erase || []).map(e => e.page)];
+	const touched = [change.page, change.move?.page, change.place?.page, change.rename?.page, ...(change.erase || []).map(e => e.page)];
 	for ( const { stroke } of change.restyle || [] ) { touched.push(hw.doc.pages.find(p => p.strokes.includes(stroke))) }
 	// pages deleted (moving them is fine)
 	if ( change.pages ) { touched.push(...change.pages[0].filter(p => !change.pages[1].includes(p))) }
@@ -2203,6 +2416,15 @@ function applyHandwritingChange(hw, change, undo){
 		const strokes = change.page.strokes;
 		const index = strokes.lastIndexOf(change.add);
 		undo ? (index !== -1 && strokes.splice(index, 1)) : strokes.push(change.add);
+	}
+	if ( change.place ) {
+		const { page, strokes } = change.place;
+		if ( undo ) {
+			const placed = new Set(strokes);
+			for ( let i = page.strokes.length - 1; i >= 0; i-- ) { if ( placed.has(page.strokes[i]) ) { page.strokes.splice(i, 1) } }
+		} else {
+			page.strokes.push(...strokes);
+		}
 	}
 	if ( change.erase ) {
 		if ( undo ) {
@@ -2349,6 +2571,10 @@ function handwritingKeydown(pane, e){
 		e.preventDefault();
 		e.stopPropagation();
 		clearSelection(pane);
+	} else if ( mod && !e.shiftKey && (key === "c" || key === "x" || key === "v") ) {
+		// (not prevented: the browser's copy, cut and paste events follow)
+		e.stopPropagation();
+		handwritingClipboardKey(pane, key);
 	} else if ( mod && key === "z" ) {
 		e.preventDefault();
 		e.shiftKey ? redoHandwriting(pane) : undoHandwriting(pane);
@@ -2459,6 +2685,29 @@ document.addEventListener("keydown", (e) => {
 	setSpaceHeld(true);
 });
 document.addEventListener("keyup", (e) => { if ( e.key === " " ) { setSpaceHeld(false) } });
+
+// the tools' keys (as in Krita or Photoshop), over a handwriting document and not while typing in a field
+const handwritingToolKeys = {
+	v: "pan", n: "ballpen", b: "pencil", m: "marker", ",": "highlighter", j: "select-rect", k: "select-lasso", l: "eraser",
+};
+document.addEventListener("keydown", (e) => {
+	if ( e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !handwritingFocused() ) { return }
+	if ( e.target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]') ) { return }
+	if ( document.querySelector("dialog[open]") ) { return }
+	const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+	if ( key === "[" || key === "]" ) {
+		e.preventDefault();
+		stepHandwritingWidth(key === "]" ? 1 : -1);
+	} else if ( e.repeat || e.shiftKey ) {
+		return;
+	} else if ( key in handwritingToolKeys ) {
+		e.preventDefault();
+		pickHandwritingTool(handwritingToolKeys[key]);
+	} else if ( key === "x" ) {
+		e.preventDefault();
+		swapHandwritingColors();
+	}
+});
 window.addEventListener("blur", () => setSpaceHeld(false));
 
 // the right button's circle: the tools on the inner ring, the tool's colors on the outer one, the color in use in
@@ -2473,8 +2722,8 @@ function openHandwritingRadial(pane, x, y){
 	const size = 264;
 	const margin = 8;
 	radial.style.left = `${Math.round(Math.min(window.innerWidth - size / 2 - margin, Math.max(size / 2 + margin, x)))}px`;
-	// (room under it for "Realign pen" and "Save")
-	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin - 40, Math.max(size / 2 + margin, y)))}px`;
+	// (room under it for "Realign pen" and "Save", above it for Cut, Copy and Paste)
+	radial.style.top = `${Math.round(Math.min(window.innerHeight - size / 2 - margin - 40, Math.max(size / 2 + margin + 40, y)))}px`;
 	radial.addEventListener("contextmenu", (e) => e.preventDefault());
 	radial.addEventListener("keydown", (e) => {
 		if ( e.key === "Escape" ) {
@@ -2483,7 +2732,10 @@ function openHandwritingRadial(pane, x, y){
 		}
 	});
 	document.body.append(radial);
-	handwritingRadial = { el: radial, pane };
+	// where it was opened: where its Paste puts the strokes
+	const rect = pane.hw?.surface.getBoundingClientRect();
+	const at = rect ? [x - rect.left + pane.hw.surface.scrollLeft, y - rect.top + pane.hw.surface.scrollTop] : null;
+	handwritingRadial = { el: radial, pane, at };
 	renderHandwritingRadial();
 	radial.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true }) || radial.querySelector("button")?.focus({ preventScroll: true });
 }
@@ -2594,7 +2846,29 @@ function renderHandwritingRadial(){
 	const actions = document.createElement("div");
 	actions.className = "hw-radial-actions";
 	actions.append(realign, save);
-	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center, actions);
+	// above it: the selection's Cut and Copy, and Paste where the circle was opened
+	const edit = document.createElement("div");
+	edit.className = "hw-radial-actions hw-radial-edit";
+	const editButton = (label, shortcut, disabled, run) => {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "small-btn";
+		button.textContent = label;
+		button.title = `${label} (${shortcut})`;
+		button.disabled = disabled;
+		button.addEventListener("click", () => {
+			const { pane, at } = handwritingRadial;
+			closeHandwritingRadial(true);
+			run(pane, at);
+		});
+		return button;
+	};
+	edit.append(
+		editButton("Cut", "Ctrl+X", !selected || Boolean(selectionFixed(handwritingRadial.pane)), (pane) => cutSelection(pane)),
+		editButton("Copy", "Ctrl+C", !selected, (pane) => copySelection(pane)),
+		editButton("Paste", "Ctrl+V", !handwritingClipboard, (pane, at) => pasteHandwriting(pane, handwritingClipboard, at)),
+	);
+	radial.replaceChildren(...ring(swatches, 106), ...ring(tools, 66), ...ring(widths, 30), center, edit, actions);
 }
 
 document.addEventListener("pointerdown", (e) => {
@@ -3057,6 +3331,7 @@ function renderHandwritingToolbar(){
 	// the eraser has no color; a selection tool shows its selection's (or the last pen's)
 	const restyling = selected && isSelectTool(tool);
 	document.body.classList.toggle("handwriting-has-selection", restyling);
+	document.body.classList.toggle("handwriting-has-clipboard", Boolean(handwritingClipboard));
 	const shared = restyling ? selectionStyle(hw.selection) : null;
 	const penTool = restyling ? shared.t : tool === "eraser" || tool === "pan" ? null : penOfTool(tool);
 	const color = restyling ? shared.c : penTool ? handwritingState.colors[penTool] : null;
@@ -3067,8 +3342,20 @@ function renderHandwritingToolbar(){
 		color && color !== "ink" ? swatch.style.setProperty("--swatch", color) : swatch.style.removeProperty("--swatch");
 		swatch.classList.toggle("highlight", penTool === "highlighter");
 	}
+	// the second color: the pen's (a selection shows its strokes' color, and the last pen's second one)
+	const color2 = tool === "eraser" || tool === "pan" ? null : handwritingState.colors2[restyling ? penOfTool() : penTool] ?? null;
+	for ( const el of document.querySelectorAll(".hw-color2-swatch") ) {
+		el.hidden = !color2;
+		el.classList.toggle("ink", color2 === "ink");
+		color2 && color2 !== "ink" ? el.style.setProperty("--swatch", color2) : el.style.removeProperty("--swatch");
+	}
+	const picker2 = document.getElementById("tb-hw-color2-custom");
+	if ( picker2 && color2 && color2 !== "ink" ) { picker2.value = color2 }
+	const swap = document.getElementById("tb-hw-color-swap");
+	if ( swap ) { swap.disabled = !color2 }
 	for ( const option of document.querySelectorAll("[data-hw-color]") ) {
 		option.setAttribute("aria-selected", String(option.dataset.hwColor === color));
+		option.classList.toggle("second", option.dataset.hwColor === color2);
 	}
 	const width = restyling ? shared.w : penTool ? handwritingState.widths[penTool] : null;
 	const widthLabel = document.getElementById("tb-hw-width-label");
@@ -3082,6 +3369,12 @@ function renderHandwritingToolbar(){
 	const redo = document.getElementById("tb-hw-redo");
 	if ( undo ) { undo.disabled = !hw?.undo.length }
 	if ( redo ) { redo.disabled = !hw?.redo.length }
+	const cut = document.getElementById("tb-hw-cut");
+	if ( cut ) {
+		const fixed = selected ? selectionFixed(focusedPane) : "";
+		cut.disabled = Boolean(fixed);
+		cut.title = fixed ? `Cut: ${fixed}` : "Cut the selection (Ctrl+X)";
+	}
 	const percent = `${Math.round((hw?.zoom ?? 1) * 100)}%`;
 	const zoomValue = document.getElementById("tb-hw-zoom");
 	if ( zoomValue && zoomValue.textContent !== percent ) { zoomValue.textContent = percent }
@@ -3111,7 +3404,7 @@ function renderHandwritingToolbar(){
 	const toolIcon = document.querySelector(`#sub-bar .hw-tools [data-hw-tool="${tool}"] svg`)?.outerHTML
 		|| (String(tool).startsWith("shape-") ? document.getElementById("tb-hw-shapes-icon")?.innerHTML : "") || "";
 	if ( icon && icon.innerHTML !== toolIcon ) { icon.innerHTML = toolIcon }
-	const fitKey = `${shown}|${restyling}`;
+	const fitKey = `${shown}|${restyling}|${Boolean(handwritingClipboard)}`;
 	if ( fitKey !== handwritingToolbarFitKey ) { handwritingToolbarFitKey = fitKey; fitHandwritingToolbar() }
 }
 
@@ -3375,6 +3668,8 @@ function setupHandwritingToolbar(){
 	}
 	// dragged around: one undo step for a selection's color
 	document.getElementById("tb-hw-color-custom")?.addEventListener("input", (e) => setHandwritingColor(e.target.value, true));
+	document.getElementById("tb-hw-color2-custom")?.addEventListener("input", (e) => setHandwritingColor2(e.target.value));
+	document.getElementById("tb-hw-color-swap")?.addEventListener("click", () => swapHandwritingColors());
 	// the selection's brush: the pens' own icons
 	const brushMenu = document.getElementById("tb-hw-brush-menu");
 	if ( brushMenu && !brushMenu.children.length ) {
@@ -3399,6 +3694,10 @@ function setupHandwritingToolbar(){
 	}
 	document.getElementById("tb-hw-undo")?.addEventListener("click", () => undoHandwriting());
 	document.getElementById("tb-hw-redo")?.addEventListener("click", () => redoHandwriting());
+	document.getElementById("tb-hw-cut")?.addEventListener("click", () => cutSelection());
+	document.getElementById("tb-hw-copy")?.addEventListener("click", () => copySelection());
+	// (where the strokes were: the pointer is on the toolbar)
+	document.getElementById("tb-hw-paste")?.addEventListener("click", () => focusedPane?.hw && pasteHandwriting(focusedPane, handwritingClipboard, null, false));
 	document.getElementById("tb-hw-prev")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) - 1));
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
 	document.getElementById("tb-hw-lock")?.addEventListener("click", () => {
@@ -3421,12 +3720,16 @@ function setupHandwritingToolbar(){
 			option.setAttribute("role", "option");
 			option.className = "hw-swatch" + (color === "ink" ? " ink" : "") + (handwritingHighlights.includes(color) ? " highlight" : "");
 			option.dataset.hwColor = color;
-			option.title = color === "ink" ? "Ink (shows on the paper)" : color;
-			option.setAttribute("aria-label", option.title);
+			option.title = (color === "ink" ? "Ink (shows on the paper)" : color) + " (right-click: second color)";
+			option.setAttribute("aria-label", color === "ink" ? "Ink" : color);
 			if ( color !== "ink" ) { option.style.setProperty("--swatch", color) }
 			option.addEventListener("click", () => {
 				setHandwritingColor(color);
 				close(option.closest(".block-select"));
+			});
+			option.addEventListener("contextmenu", (e) => {
+				e.preventDefault();
+				setHandwritingColor2(color);
 			});
 			grid.append(option);
 		}
@@ -3483,6 +3786,7 @@ function handwritingSettingsHtml(){
 			<label class="check"><input type="radio" name="setting-hw-wheel" value="zoom"${wheel === "zoom" ? " checked" : ""}>Zoom</label>
 		</div>
 		<p class="muted small">Scroll: <kbd>Ctrl</kbd> + wheel zooms. Zoom: <kbd>Shift</kbd> + wheel scrolls. Either way, hold <kbd>Space</kbd> (or the middle button) and drag to move the canvas; the toolbar's % goes back to 100%.</p>
+		<p class="muted small">Tools: <kbd>V</kbd> Pan, <kbd>N</kbd> Pen, <kbd>B</kbd> Pencil, <kbd>M</kbd> Marker, <kbd>,</kbd> Highlighter, <kbd>J</kbd> Rectangle selection, <kbd>K</kbd> Lasso, <kbd>L</kbd> Eraser; <kbd>[</kbd> / <kbd>]</kbd> thinner / thicker; <kbd>X</kbd> swaps the color with the second color (right-click a color to make it the second one).</p>
 		<fieldset class="hw-pressure" id="setting-hw-pressure-group">
 			<legend>Pressure calibration <span class="muted small">(this device only)</span></legend>
 			<label class="check"><input id="setting-hw-pressure" type="checkbox"${pressure.enabled ? " checked" : ""}>A pen's pressure changes the stroke's width</label>
