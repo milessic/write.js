@@ -42,11 +42,11 @@ body.app > .topbar:has(.menu-opened) {
 }
 .workspace > .format-bar { grid-row: 1; grid-column: 1; }
 .workspace > .find-bar { grid-row: 2; grid-column: 1; }
-.workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 3; grid-column: 1; min-height: 0; }
+.workspace > :is(.editor-grid, .hw-float-stack) { grid-row: 3; grid-column: 1; min-height: 0; }
 [data-toolbar-side="bottom"] .workspace { grid-template-rows: auto minmax(0, 1fr) auto; }
 [data-toolbar-side="bottom"] .workspace > .format-bar { grid-row: 3; }
 [data-toolbar-side="bottom"] .workspace > .find-bar { grid-row: 1; }
-[data-toolbar-side="bottom"] .workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 2; }
+[data-toolbar-side="bottom"] .workspace > :is(.editor-grid, .hw-float-stack) { grid-row: 2; }
 @media (min-width: 1000px) {
 	[data-toolbar-side="left"] .workspace,
 	[data-toolbar-side="right"] .workspace {
@@ -56,8 +56,8 @@ body.app > .topbar:has(.menu-opened) {
 	[data-toolbar-side="right"] .workspace { grid-template-columns: minmax(0, 1fr) auto; }
 	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > .format-bar { grid-row: 1 / -1; }
 	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > .find-bar { grid-row: 1; }
-	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > :is(.editor-grid, .hw-float-bar) { grid-row: 2; }
-	[data-toolbar-side="left"] .workspace > :is(.find-bar, .editor-grid, .hw-float-bar) { grid-column: 2; }
+	:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > :is(.editor-grid, .hw-float-stack) { grid-row: 2; }
+	[data-toolbar-side="left"] .workspace > :is(.find-bar, .editor-grid, .hw-float-stack) { grid-column: 2; }
 	[data-toolbar-side="right"] .workspace > .format-bar { grid-column: 2; }
 }
 
@@ -3132,6 +3132,123 @@ body.handwriting-focused #sub-bar .text-tool {
 		width: 100%;
 	}
 }
+/* beside the editors, a handwriting document's tools are small icons (both widths, Settings > Handwriting) */
+@media (min-width: 1000px) {
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .toolbar-bar > .handwriting-tool svg,
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .toolbar-bar > .hw-tools svg,
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .toolbar-bar > .block-select > .block-select-btn svg {
+		width: 14px;
+		height: 14px;
+	}
+	/* one column, not wrapped into a second one past the bar: what doesn't fit is grouped (fitHandwritingToolbar) */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .toolbar-bar {
+		flex-wrap: nowrap;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .toolbar-bar > .hw-tools {
+		gap: .15rem;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .hw-tools .small-btn {
+		width: 100%;
+	}
+	/* Options opens towards the editors, as the other dropdowns beside them (not leftwards, as in a row) */
+	[data-toolbar-side="left"] #tb-hw-options-group > .block-select-menu {
+		top: 0;
+		right: auto;
+		left: calc(100% + .3rem);
+	}
+	[data-toolbar-side="right"] #tb-hw-options-group > .block-select-menu {
+		top: 0;
+		left: auto;
+		right: calc(100% + .3rem);
+	}
+	/* Tools opened beside the bar: its tools in rows of 4, not one tall column */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .hw-group-menu > .hw-tools {
+		display: grid;
+		grid-template-columns: repeat(4, auto);
+	}
+	/* Tools and Options as their icons */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar .hw-group-label {
+		display: none;
+	}
+	/* the paper as its icon (its name in a row) */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #tb-hw-paper .hw-paper-label {
+		display: none;
+	}
+}
+.hw-paper-icon {
+	display: none;
+}
+@media (min-width: 1000px) {
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #tb-hw-paper .hw-paper-icon {
+		display: block;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #tb-hw-paper .hw-paper-icon svg {
+		display: block;
+	}
+	/* Wide: a grid of 2 columns of icons, grouped by separators: the opened documents, the drawing tools, their style,
+	   the paper, then Save and the menu (without the top bar); the documents, the separators, the selection's brush
+	   and Save across both columns (undo, redo and the clipboard are on the bars at the bottom left) */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar {
+		display: grid;
+		grid-template-columns: repeat(2, 1.9rem);
+		grid-auto-rows: min-content;
+		align-content: start;
+		justify-content: center;
+		gap: .2rem;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .hw-tools {
+		display: contents;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > :is(.toolbar-grip, .tabs-tray, .toolbar-sep, .toolbar-end, #tb-hw-brush) {
+		grid-column: 1 / -1;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .toolbar-sep {
+		margin: .15rem 0;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .toolbar-end:not(:empty) {
+		margin-top: .3rem;
+	}
+	/* its dropdowns open past the bar's edge, from either column, at their button's height: placed from the bar (not
+	   their cell), their top left where it falls */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar {
+		position: relative;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .block-select {
+		position: static;
+	}
+	body.handwriting-focused[data-toolbar-side="left"] #sub-bar.hw-side-wide .toolbar-bar > .block-select > .block-select-menu {
+		top: auto;
+		right: auto;
+		left: calc(100% + .3rem);
+	}
+	body.handwriting-focused[data-toolbar-side="right"] #sub-bar.hw-side-wide .toolbar-bar > .block-select > .block-select-menu {
+		top: auto;
+		left: auto;
+		right: calc(100% + .3rem);
+	}
+	/* the opened documents' button as ☰ (and the unsaved dot): the name is cut to a letter there, its title has it */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .tabs-tray-btn :is(.tabs-tray-label, .block-select-caret) {
+		display: none;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .tabs-tray-btn {
+		justify-content: center;
+	}
+	/* each tool a square cell: the dropdowns without their carets, their buttons no wider than an icon */
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide :is(.toolbar-bar, .hw-tools) > :is(.small-btn, .block-select:not(#tb-hw-brush)) {
+		width: 1.9rem;
+		min-width: 0;
+		padding: 0;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .block-select:not(#tb-hw-brush) > .block-select-btn {
+		width: 1.9rem;
+		min-width: 0;
+		padding: 0;
+		justify-content: center;
+	}
+	body.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) #sub-bar.hw-side-wide .toolbar-bar > .block-select:not(#tb-hw-brush) > .block-select-btn > .block-select-caret {
+		display: none;
+	}
+}
 /* Tools and Options (fitHandwritingToolbar, handwriting.js): only when the tools are grouped into them */
 #sub-bar .hw-group:not(.hw-collapsed) {
 	display: none !important;
@@ -3189,16 +3306,69 @@ body.handwriting-focused #sub-bar .text-tool {
 body:not(.handwriting-paged) .hw-float-bar .hw-page-tool {
 	display: none !important;
 }
-/* the view's tools (pages, zoom, Realign pen): floating over the editors' bottom left corner, in the editors'
-   cell of the workspace's grid, wherever the toolbar is docked */
-.hw-float-bar {
+/* Floating toolbar (its right-click menu, workspace.js): over a handwriting document, the toolbar is a card over the
+   canvas on its side, which gets the whole of the editors' room; a text document keeps it docked beside its lines */
+.workspace {
+	position: relative;
+}
+body.toolbar-floating.handwriting-focused .workspace > #sub-bar {
+	position: absolute;
+	inset: 0 0 auto 0;
+	grid-row: 1 / -1;
+	grid-column: 1 / -1;
+	z-index: 16;
+	display: flex;
+	justify-content: center;
+	padding: .5rem .75rem;
+	background: none;
+	pointer-events: none;
+}
+body.toolbar-floating.handwriting-focused .workspace > #sub-bar > .toolbar-bar {
+	pointer-events: auto;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+}
+body.toolbar-floating.handwriting-focused[data-toolbar-side="bottom"] .workspace > #sub-bar {
+	inset: auto 0 0 0;
+	align-items: flex-end;
+	/* past the bars at the bottom left */
+	padding-left: calc(var(--hw-float-stack-width, 0px) + 1.5rem);
+}
+@media (min-width: 1000px) {
+	/* on the left, above the bars at the bottom left */
+	body.toolbar-floating.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > #sub-bar {
+		inset: 0 auto var(--hw-float-stack-height, 0px) 0;
+		align-items: flex-start;
+		padding: .5rem;
+	}
+	body.toolbar-floating.handwriting-focused[data-toolbar-side="right"] .workspace > #sub-bar {
+		inset: 0 0 0 auto;
+	}
+	/* the column as tall as its tools, not the editors */
+	body.toolbar-floating.handwriting-focused:is([data-toolbar-side="left"], [data-toolbar-side="right"]) .workspace > #sub-bar > .toolbar-bar {
+		max-height: 100%;
+	}
+}
+/* the view's tools (pages, undo and redo, zoom) and the clipboard above them, a cascade floating over the editors'
+   bottom left corner, in the editors' cell of the workspace's grid, wherever the toolbar is docked */
+.hw-float-stack {
 	align-self: end;
 	justify-self: start;
 	z-index: 15;
 	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: .35rem;
+	margin: 0 0 .75rem .75rem;
+	pointer-events: none;
+}
+body:not(.handwriting-focused) .hw-float-stack {
+	display: none;
+}
+.hw-float-bar {
+	pointer-events: auto;
+	display: flex;
 	align-items: center;
 	gap: .2rem;
-	margin: 0 0 .75rem .75rem;
 	padding: .25rem;
 	background: var(--surface);
 	border: 1px solid var(--line-strong);
@@ -3622,6 +3792,9 @@ body:not(.handwriting-focused) .hw-float-bar {
 .hw-surface.selecting.over-resize-nesw {
 	cursor: nesw-resize;
 }
+.hw-surface.selecting.over-trash {
+	cursor: pointer;
+}
 .hw-tool-btn.has-selection,
 .hw-radial-tool.has-selection {
 	position: relative;
@@ -3768,7 +3941,7 @@ body:not(.handwriting-focused) .hw-float-bar {
 .hw-shape-fill-section[hidden] {
 	display: none;
 }
-/* undo and redo: the first buttons, big enough for a finger */
+/* undo and redo: big enough for a finger */
 .hw-history-btn {
 	min-width: 2.25rem;
 	justify-content: center;
@@ -3781,8 +3954,8 @@ body:not(.handwriting-focused) .hw-float-bar {
 }
 
 /* the selection's brush (handwriting.js): only with a selection that has pen strokes in it */
-body:not(.handwriting-has-selection) #sub-bar .hw-selection-tool,
-#sub-bar .hw-selection-tool[hidden] {
+body:not(.handwriting-has-selection) :is(#sub-bar, #hw-clip-bar) .hw-selection-tool,
+:is(#sub-bar, #hw-clip-bar) .hw-selection-tool[hidden] {
 	display: none !important;
 }
 #tb-hw-brush .hw-brush-icon {

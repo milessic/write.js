@@ -185,15 +185,8 @@
 						<button role="menuitem" data-block="inserttab" title="In a list: move the item right">Insert Tab</button>
 					</div>
 				</div>
-				<!-- a handwriting document's tools, in place of the text ones (handwriting.js); undo and redo first, where
-				     a phone shows them on the toolbar's first row -->
-				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-				<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
-				<!-- the selection's Cut and Copy, and Paste (the system clipboard, handwriting.js) -->
-				<button class="small-btn handwriting-tool hw-selection-tool" id="tb-hw-cut" title="Cut the selection (Ctrl+X)" aria-label="Cut"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></svg></button>
-				<button class="small-btn handwriting-tool hw-selection-tool" id="tb-hw-copy" title="Copy the selection (Ctrl+C)" aria-label="Copy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button>
-				<button class="small-btn handwriting-tool hw-paste-tool" id="tb-hw-paste" title="Paste (Ctrl+V)" aria-label="Paste"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></button>
-				<span class="toolbar-sep handwriting-tool" aria-hidden="true"></span>
+				<!-- a handwriting document's tools, in place of the text ones (handwriting.js); undo, redo and the clipboard are
+				     on the bars floating at the editors' bottom left -->
 				<!-- when the toolbar would break into 2 rows, a chain: first the brush, color, width and paper collapse into
 				     Options (further below), then the drawing tools and shapes into Tools, then both are only icons
 				     (fitHandwritingToolbar, handwriting.js) -->
@@ -203,7 +196,6 @@
 				</div>
 				<div class="hw-tools handwriting-tool" role="group" aria-label="Drawing tools">
 					<button class="small-btn hw-tool-btn" data-hw-tool="pan" title="Pan: drag to move the canvas, nothing is drawn (Space or the middle button do it with any tool)" aria-label="Pan" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0v1"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>
-					<button class="small-btn hw-tool-btn" data-hw-tool="pencil" title="Pencil" aria-label="Pencil" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="ballpen" title="Ballpen" aria-label="Ballpen" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.7 4.3a2.4 2.4 0 0 1 3.4 0l.6.6a2.4 2.4 0 0 1 0 3.4L9 19l-5 1 1-5Z"/><path d="M13 7l4 4"/><circle cx="4.5" cy="19.5" r=".5" fill="currentColor"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="marker" title="Marker" aria-label="Marker" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 4 7 7-7.5 7.5a2 2 0 0 1-2.8 0l-4.2-4.2a2 2 0 0 1 0-2.8Z"/><path d="M5.5 15.5 3 21l5.5-2.5"/></svg></button>
 					<button class="small-btn hw-tool-btn" data-hw-tool="highlighter" title="Highlighter" aria-label="Highlighter" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg></button>
@@ -269,15 +261,21 @@
 					</div>
 				</div>
 				<div class="block-select handwriting-tool" id="tb-hw-paper">
-					<button class="small-btn block-select-btn" title="Paper: background, color, page size" aria-label="Paper" aria-haspopup="menu" aria-expanded="false"><span>Paper</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
+					<button class="small-btn block-select-btn" title="Paper: background, color, page size" aria-label="Paper" aria-haspopup="menu" aria-expanded="false"><span class="hw-paper-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg></span><span class="hw-paper-label">Paper</span><span class="block-select-caret" aria-hidden="true">▾</span></button>
 					<div class="menu block-select-menu hw-paper-menu" id="tb-hw-paper-menu" role="menu" aria-label="Paper"></div>
 				</div>
 				<!-- without the top bar (Settings > Editor > Top navigation bar): Save and the menu move here (script.js) -->
 				<div class="toolbar-end" id="toolbar-end"></div>
 </div>
 		</div>
-		<!-- a handwriting document's view: its pages, the zoom and Realign pen, floating at the editors' bottom left
-		     (handwriting.js) -->
+		<!-- a handwriting document's bars floating at the editors' bottom left, one above the other (handwriting.js):
+		     the clipboard (Cut and Copy with a selection), then the view: its pages, undo and redo, the zoom -->
+		<div class="hw-float-stack" id="hw-float-stack">
+			<div class="hw-float-bar hw-clip-bar" id="hw-clip-bar" role="toolbar" aria-label="Clipboard">
+			<button class="small-btn handwriting-tool hw-selection-tool" id="tb-hw-cut" title="Cut the selection (Ctrl+X)" aria-label="Cut"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></svg></button>
+			<button class="small-btn handwriting-tool hw-selection-tool" id="tb-hw-copy" title="Copy the selection (Ctrl+C)" aria-label="Copy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button>
+			<button class="small-btn handwriting-tool hw-paste-tool" id="tb-hw-paste" title="Paste (Ctrl+V)" aria-label="Paste"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></button>
+		</div>
 		<div class="hw-float-bar" id="hw-float-bar" role="toolbar" aria-label="Pages and zoom">
 			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-prev" title="Previous page" aria-label="Previous page">‹</button>
 			<span class="handwriting-tool hw-page-tool hw-page-label muted small" id="tb-hw-page-label" aria-live="polite">1 / 1</span>
@@ -285,13 +283,17 @@
 			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-add-page" title="Add a page after this one" aria-label="Add page">+ Page</button>
 			<button class="small-btn handwriting-tool hw-page-tool" id="tb-hw-lock" title="Lock this page: nobody changes it until it is unlocked" aria-label="Lock page" aria-pressed="false">🔓</button>
 			<span class="hw-float-sep hw-page-tool" aria-hidden="true"></span>
-			<button class="small-btn handwriting-tool" id="tb-hw-realign" title="Realign pen: the ink lands away from the pen? This puts it back under it, as reloading the page would (Save does it too)" aria-label="Realign pen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg></button>
+			<!-- undo and redo, between the pages and the zoom -->
+			<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+			<button class="small-btn handwriting-tool hw-history-btn" id="tb-hw-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+			<span class="hw-float-sep" aria-hidden="true"></span>
 			<!-- the zoom: one button, − on its left, + on its right; the value between them resets to 100% -->
 			<div class="small-btn handwriting-tool hw-zoom" id="tb-hw-zoom-group" role="group" aria-label="Zoom" title="Zoom (Ctrl+wheel, Ctrl+= / Ctrl+-, Ctrl+0)">
 				<button class="hw-zoom-step" id="tb-hw-zoom-out" title="Zoom out (Ctrl+-)" aria-label="Zoom out">−</button>
 				<button class="hw-zoom-value" id="tb-hw-zoom" title="Reset to 100% (Ctrl+0)" aria-label="Zoom, reset to 100%" aria-live="polite">100%</button>
 				<button class="hw-zoom-step" id="tb-hw-zoom-in" title="Zoom in (Ctrl+=)" aria-label="Zoom in">+</button>
 			</div>
+		</div>
 		</div>
 		<!-- search in the focused document: the menu or Ctrl+F / Cmd+F (search.js) -->
 		<div class="find-bar" id="find-bar" role="search" aria-label="Search in document" hidden>

@@ -88,9 +88,10 @@ let treePinned = localStorage.getItem(treePinnedKey) === "true";
 // tabsSide "top" / "bottom" of the editors, or "above-sidebar" across the app;
 // the table of contents (toc.js): tocSide "left" / "right" / "top" / "bottom" on its own or "tree" as a tab next to the documents,
 // treeTab is the tab the tree shows then; toolbarSide "top" / "bottom" / "left" / "right" of the editors,
-// or "with-tabs" (stacked), "tabs-toolbar" / "toolbar-tabs" (side by side) to follow the opened documents.
+// or "with-tabs" (stacked), "tabs-toolbar" / "toolbar-tabs" (side by side) to follow the opened documents;
+// toolbarFloating: over a handwriting document, the toolbar floats over the canvas on its side (styles.css).
 const layout = Object.assign(
-	{ treeSide: "left", tabsSide: "top", treeHidden: false, openedFolders: [], tocSide: "right", tocHidden: true, treeTab: "documents", toolbarSide: "top" },
+	{ treeSide: "left", tabsSide: "top", treeHidden: false, openedFolders: [], tocSide: "right", tocHidden: true, treeTab: "documents", toolbarSide: "top", toolbarFloating: true },
 	readJsonSetting(layoutKey)
 );
 migrateCollapsedFolders();
@@ -329,6 +330,7 @@ function applyLayout(){
 	}
 	const toolbarSide = together ? "top" : layout.toolbarSide;
 	document.body.dataset.toolbarSide = toolbarSide;
+	document.body.classList.toggle("toolbar-floating", layout.toolbarFloating !== false);
 	toolbar.querySelector(".toolbar-bar")?.setAttribute("aria-orientation", dockedInRows(toolbarSide) ? "horizontal" : "vertical");
 	document.body.classList.toggle("tree-hidden", layout.treeHidden);
 	if ( typeof applyTocLayout === "function" ) { applyTocLayout() } // toc.js loads after this file
@@ -485,6 +487,12 @@ function setTreeSide(side){
 function setToolbarSide(side){
 	layout.toolbarSide = side;
 	saveLayout();
+}
+
+function setToolbarFloating(floating){
+	layout.toolbarFloating = floating;
+	saveLayout();
+	if ( typeof fitHandwritingToolbar !== "undefined" ) { requestAnimationFrame(fitHandwritingToolbar) }
 }
 
 function setTabsSide(side){
@@ -2795,7 +2803,14 @@ function combinedBarMenuItems(){
 
 function toolbarPanelMenuItems(){
 	return ["top", "bottom", "left", "right"].map(side => (
-		{ label: `Move toolbar to the ${side}`, action: () => setToolbarSide(side), disabled: layout.toolbarSide === side })).concat(combinedBarMenuItems(), [null, openedDocsModeSwitchItem()]);
+		{ label: `Move toolbar to the ${side}`, action: () => setToolbarSide(side), disabled: layout.toolbarSide === side })).concat(combinedBarMenuItems(), [null, toolbarFloatingItem(), openedDocsModeSwitchItem()]);
+}
+
+function toolbarFloatingItem(){
+	// over a handwriting document: the toolbar over the canvas, or docked beside it (not with the opened documents)
+	const floating = layout.toolbarFloating !== false;
+	const together = ["with-tabs", "tabs-toolbar", "toolbar-tabs"].includes(layout.toolbarSide);
+	return { label: floating ? "Dock toolbar beside handwriting" : "Float toolbar over handwriting", action: () => setToolbarFloating(!floating), disabled: together };
 }
 
 function openedDocsModeSwitchItem(){

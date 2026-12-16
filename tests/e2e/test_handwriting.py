@@ -1,6 +1,6 @@
 """
 Handwriting documents (handwriting.js): {"type": "handwriting"} in the metadata, the strokes as JSON in one hidden div.
-The toolbar shows the drawing tools (pencil, ballpen, marker, highlighter, eraser, color, width, undo, redo) in place of
+The toolbar shows the drawing tools (ballpen, marker, highlighter, eraser, color, width, undo, redo) in place of
 the text ones; a pen's pressure is kept per point; the canvas fills the editor and grows with what was drawn.
 """
 import json
@@ -84,7 +84,7 @@ def test_created_from_the_menu_with_its_own_toolbar(app):
 	new_handwriting(app)
 	assert stored_meta(app, "sketch")["type"] == "handwriting"
 	assert stored_strokes(app) == []
-	assert app.locator('[data-hw-tool="pencil"]').is_visible()
+	assert app.locator('[data-hw-tool="ballpen"]').is_visible()
 	assert app.locator("#tb-hw-color").is_visible()
 	assert not app.locator("#tb-btn-bold").is_visible()
 	assert not app.locator("#tb-block-select").is_visible()
@@ -92,7 +92,7 @@ def test_created_from_the_menu_with_its_own_toolbar(app):
 	# a text document gets the text tools back
 	app.evaluate("openDocumentInTab('plan')")
 	assert app.locator("#tb-btn-bold").is_visible()
-	assert not app.locator('[data-hw-tool="pencil"]').is_visible()
+	assert not app.locator('[data-hw-tool="ballpen"]').is_visible()
 	assert app.locator(".hw-surface").count() == 0
 	assert "plan text" in app.evaluate("document.getElementById('editor').innerHTML")
 	assert app.locator("#tabs .tab.handwriting-doc").count() == 1
@@ -103,7 +103,6 @@ def test_each_tool_with_its_color_width_and_pressure(app):
 	new_handwriting(app)
 	app.click('[data-hw-tool="ballpen"]')
 	mouse_stroke(app, [(40, 40), (120, 60)])
-	app.click('[data-hw-tool="pencil"]')
 	pen_stroke(app, [[40, 100, 0.2], [80, 110, 0.6], [140, 120, 0.95]])
 	app.click('[data-hw-tool="marker"]')
 	app.click("#tb-hw-color .block-select-btn")
@@ -114,7 +113,7 @@ def test_each_tool_with_its_color_width_and_pressure(app):
 	app.click('[data-hw-tool="highlighter"]')
 	mouse_stroke(app, [(40, 200), (160, 200)])
 	drawn = strokes(app)
-	assert [s["t"] for s in drawn] == ["ballpen", "pencil", "marker", "highlighter"]
+	assert [s["t"] for s in drawn] == ["ballpen", "ballpen", "marker", "highlighter"]
 	assert all(p[2] == 0.5 for p in drawn[0]["p"])
 	assert [p[2] for p in drawn[1]["p"]] == [0.2, 0.6, 0.95]
 	assert drawn[0]["c"] == "ink" and drawn[0]["w"] == 1
@@ -149,7 +148,7 @@ def test_eraser_undo_and_redo(app):
 	app.keyboard.press("Control+Shift+z")
 	assert len(strokes(app)) == 1
 	# a pen's eraser button erases with any tool
-	app.click('[data-hw-tool="pencil"]')
+	app.click('[data-hw-tool="marker"]')
 	pen_stroke(app, [[100, 100, 0.5], [100, 140, 0.5]], button_eraser=True)
 	assert strokes(app) == []
 	app.click("#save-btn")
@@ -167,7 +166,7 @@ def test_canvas_fills_the_editor_and_grows_with_the_drawing(app):
 	assert empty["w"] >= empty["sw"] - 2 and empty["h"] >= empty["sh"] - 120
 	assert empty["scroll"] <= empty["sh"] + 1
 	# a stroke near the bottom (right of the floating pages / zoom bar): room to draw further down, but not to the right
-	mouse_stroke(app, [(420, empty["h"] - 20), (450, empty["h"] - 10)])
+	mouse_stroke(app, [(470, empty["h"] - 20), (500, empty["h"] - 10)])
 	grown = size()
 	assert grown["h"] > empty["h"] + empty["sh"] / 3
 	assert grown["w"] == empty["w"]
@@ -471,7 +470,7 @@ def test_right_button_opens_the_circle_of_tools_and_colors(app):
 	radial = app.locator(".hw-radial")
 	assert radial.is_visible()
 	assert strokes(app) == []
-	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 11
+	assert app.locator(".hw-radial [data-hw-radial-tool]").count() == 10
 	assert app.locator('.hw-radial [data-hw-radial-tool="ballpen"]').get_attribute("aria-checked") == "true"
 	# around the click
 	rbox = radial.bounding_box()
@@ -778,12 +777,12 @@ def test_selection_brush_color_and_width(app):
 	}""")
 	drag(app, (10, 10), (130, 110))
 	app.click("#tb-hw-brush .block-select-btn")
-	app.click('[data-hw-brush="pencil"]')
+	app.click('[data-hw-brush="highlighter"]')
 	app.click("#tb-hw-color .block-select-btn")
 	app.click('[data-hw-color="#1e5bd8"]')
 	shape = strokes(app)[-1]
 	assert shape["t"] == "shape" and shape["c"] == "#1e5bd8"
-	assert strokes(app)[0]["t"] == "pencil"
+	assert strokes(app)[0]["t"] == "highlighter"
 
 
 def test_lasso_selects_what_it_goes_around(app):
@@ -1050,7 +1049,7 @@ def test_realign_pen_rebuilds_the_surface_and_keeps_the_drawing(app):
 	app.evaluate("focusedPane.hw.scroll.scrollTop = 300")
 	app.evaluate("window.__oldSurface = focusedPane.hw.surface")
 	app.keyboard.down(" ")  # a Space the browser lost track of
-	app.click("#tb-hw-realign")
+	app.evaluate("realignHandwriting(focusedPane, true)")  # the circle's Realign pen (Save does it too)
 	assert app.evaluate("focusedPane.hw.surface !== window.__oldSurface && !window.__oldSurface.isConnected")
 	assert app.locator(".editor-pane.focused .hw-surface").count() == 1
 	assert not app.evaluate("handwritingSpaceHeld")
@@ -1432,17 +1431,17 @@ def test_pan_tool_moves_the_canvas_with_a_finger_pen_or_mouse(app):
 	assert app.evaluate("handwritingState.tool") == "pan"
 
 
-def test_undo_is_on_the_phones_first_toolbar_row(app):
+def test_undo_is_on_the_bottom_bar_on_a_phone(app):
 	new_handwriting(app)
 	app.set_viewport_size({"width": 390, "height": 844})
 	app.wait_for_timeout(200)
 	mouse_stroke(app, [(40, 40), (120, 60)])
 	undo = app.locator("#tb-hw-undo").bounding_box()
-	# the tools are collapsed into Tools there (fitHandwritingToolbar)
-	first_tool = app.locator("#tb-hw-tools-group").bounding_box()
-	assert undo["y"] <= first_tool["y"] + 2  # on the first row, before the tools
-	assert undo["x"] < first_tool["x"]
+	# on the view's bar at the bottom left, between the pages and the zoom, big enough for a finger
+	assert app.evaluate("document.getElementById('tb-hw-undo').closest('#hw-float-bar') !== null")
+	assert undo["x"] + undo["width"] <= 390 and undo["y"] + undo["height"] <= 844
 	assert undo["width"] >= 30
+	app.evaluate("document.getElementById('notifications-container').replaceChildren()")  # (over the bottom of a phone)
 	app.click("#tb-hw-undo")
 	assert strokes(app) == []
 

@@ -31,19 +31,25 @@ const handwritingNewPaperKey = "__handwritingNewPaper__"; // the paper last pick
 const handwritingPageViewKey = "__handwritingPageView__"; // "stacked" or "single"
 const handwritingPressureKey = "__handwritingPressure__"; // the pen's pressure calibration (this device only)
 const handwritingWheelKey = "__handwritingWheel__"; // the mouse wheel over a canvas: "scroll" or "zoom"
+const handwritingSideBarKey = "__handwritingSideBar__"; // the toolbar beside the editors: "wide" (2 columns) or "narrow" (this device only)
 const handwritingPenOnlyKey = "__handwritingPenOnly__"; // "1": only a pen draws, fingers scroll; "0": fingers draw too (this device only)
 const handwritingZoomRange = [0.25, 4];
 const handwritingZoomKey = "__handwritingZoom__"; // each document's zoom, by its id (this device only)
 const handwritingOpenPageKey = "__handwritingOpenPage__"; // each document's opened page: {docId: pageId}, synced with the user's settings (cloudsync.js)
 const handwritingDebugKey = "__handwritingDebug__"; // "1": a crosshair where the app places the pen (this device only)
 const handwritingTools = {
-	// base width (px at the M width), how the pressure changes it, the opacity, the caps
-	pencil:      { label: "Pencil",      width: 2, pressure: [0.5, 1.25], alpha: 0.85, round: true, grain: true },
+	// base width (px at the M width), how the pressure changes it, the opacity, the caps; retired: no longer offered
+	// (its strokes still draw, a selection of them can be changed to another brush)
+	pencil:      { label: "Pencil",      width: 2, pressure: [0.5, 1.25], alpha: 0.85, round: true, grain: true, retired: true },
 	ballpen:     { label: "Ballpen",     width: 2.2, pressure: [0.8, 1.2],   alpha: 1,    round: true },
 	marker:      { label: "Marker",      width: 7,   pressure: [0.85, 1.15], alpha: 1,    round: true },
 	highlighter: { label: "Highlighter", width: 18,  pressure: [1, 1],       alpha: 0.35, round: false },
 };
 const handwritingWidths = { S: 0.6, M: 1, L: 1.8 };
+// the pens offered on the toolbar, the circle and the selection's Brush
+function pickableHandwritingTools(){
+	return Object.keys(handwritingTools).filter(tool => !handwritingTools[tool].retired);
+}
 // selecting strokes, to move them (or delete them)
 const handwritingSelectTools = { "select-rect": "Rectangle selection", "select-lasso": "Lasso selection" };
 // shapes: their tools, what they draw; the border's width as the ballpen's at the same width
@@ -51,6 +57,9 @@ const handwritingShapeTools = { "shape-line": ["line", "Line"], "shape-rect": ["
 const handwritingShapeWidth = 2.2;
 // images (images.js): the resize handles' half size (screen px), the smallest an image gets (page px)
 const handwritingImageHandle = 6;
+// a selected image's trash button (screen px): its radius, and its gap from the selection's box
+const handwritingImageTrash = 13;
+const handwritingImageTrashGap = 8;
 const handwritingImageMinSize = 8;
 const handwritingImageIdPattern = /^[0-9a-f]{32}$/;
 const handwritingFills = ["none", "ink", "#000000", "#ffffff", "#1e5bd8", "#d32f2f", "#2e7d32", "#ef6c00", "#7b1fa2", "#ffeb3b"];
@@ -498,6 +507,8 @@ function loadHandwritingState(){
 	}
 	try {
 		const saved = JSON.parse(localStorage.getItem(handwritingToolsKey) || "{}");
+		// a retired pen (the pencil) was in use: the ballpen instead
+		for ( const key of ["tool", "lastPen"] ) { if ( handwritingTools[saved[key]]?.retired ) { saved[key] = "ballpen" } }
 		if ( saved.tool in handwritingTools || saved.tool === "eraser" || saved.tool === "pan" || saved.tool in handwritingSelectTools || saved.tool in handwritingShapeTools ) { state.tool = saved.tool }
 		if ( saved.lastPen in handwritingTools ) { state.lastPen = saved.lastPen }
 		const shape = saved.shape || {};
@@ -1080,7 +1091,7 @@ function drawLiveStroke(pane){
 	const ctx = viewContext(hw.live, hw.view);
 	if ( hw.debugAt && handwritingDebugOn() ) { drawDebugCrosshair(ctx, hw) }
 	if ( hw.hover && !hw.current ) { drawPenHover(ctx, hw) }
-	if ( hw.selecting || hw.selection ) { drawSelection(ctx, hw) }
+	if ( hw.selecting || hw.selection ) { drawSelection(ctx, hw, pane) }
 	if ( !hw.current || !hw.currentPage ) { return }
 	enterPage(ctx, hw, hw.currentPage);
 	drawStroke(ctx, hw.current, paperColors(hw).ink);
@@ -1520,6 +1531,21 @@ function setHandwritingWheelMode(mode){
 	try { if ( validateUserConsent() ) { localStorage.setItem(handwritingWheelKey, mode === "zoom" ? "zoom" : "scroll") } } catch ( err ) {}
 }
 
+// the toolbar docked beside the editors (Settings > Handwriting): its tools as icons in 2 columns, or in one
+function handwritingSideBar(){
+	try { return localStorage.getItem(handwritingSideBarKey) === "narrow" ? "narrow" : "wide" } catch ( err ) { return "wide" }
+}
+
+function setHandwritingSideBar(mode){
+	try { if ( validateUserConsent() ) { localStorage.setItem(handwritingSideBarKey, mode === "narrow" ? "narrow" : "wide") } } catch ( err ) {}
+	applyHandwritingSideBar();
+}
+
+function applyHandwritingSideBar(){
+	document.getElementById("sub-bar")?.classList.toggle("hw-side-wide", handwritingSideBar() === "wide");
+	fitHandwritingToolbar();
+}
+
 // fingers on a canvas (Settings > Handwriting): with "only a pen draws" they always scroll and zoom; without it a
 // finger draws until a pen has been used (then it's a resting palm). Unset: on for a touch-first device (a tablet)
 function handwritingPenOnly(){
@@ -1610,6 +1636,14 @@ function handwritingPointerDown(pane, e){
 	if ( e.pointerType === "pen" ) { handwritingPenSeen = true }
 	if ( e.pointerType === "touch" ) {
 		hw.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		// a finger on a selected image's trash button deletes it, even where fingers only scroll
+		const selection = hw.selection;
+		if ( hw.touches.size === 1 && hw.pointerId == null && selection?.page.shown
+			&& imageTrashAt(pane, pagePoint(selection.page, surfacePoint(pane, e), 0)) ) {
+			e.preventDefault();
+			deleteSelection(pane);
+			return;
+		}
 		// two fingers, a finger with "only a pen draws", once a pen has been used (a resting palm) or with the Pan
 		// tool: scrolling
 		const penOnly = handwritingPenOnly();
@@ -1703,10 +1737,16 @@ function handwritingPointerMove(pane, e){
 		if ( hw.selection && hw.pointerId == null ) {
 			const page = hw.selection.page;
 			const local = pagePoint(page, surfacePoint(pane, e), 0);
-			const handle = page.shown ? imageHandleAt(hw, local) : null;
+			const trash = page.shown && imageTrashAt(pane, local);
+			if ( trash !== Boolean(hw.overTrash) ) {
+				hw.overTrash = trash;
+				drawLiveStroke(pane);
+			}
+			hw.surface.classList.toggle("over-trash", trash);
+			const handle = page.shown && !trash ? imageHandleAt(hw, local) : null;
 			hw.surface.classList.toggle("over-resize-nwse", handle?.corner === 0 || handle?.corner === 2);
 			hw.surface.classList.toggle("over-resize-nesw", handle?.corner === 1 || handle?.corner === 3);
-			hw.surface.classList.toggle("over-selection", !handle && page.shown && pointInBox(local, hw.selection.box));
+			hw.surface.classList.toggle("over-selection", !trash && !handle && page.shown && pointInBox(local, hw.selection.box));
 		}
 		return;
 	}
@@ -1890,6 +1930,12 @@ function startSelecting(pane, page, at){
 	const hw = pane.hw;
 	const local = pagePoint(page, at, 0);
 	const selection = hw.selection;
+	if ( selection?.page === page && imageTrashAt(pane, local) ) {
+		// the selected image's trash button (the pointer's lifting then does nothing; no circle on a long press)
+		stopHoldMenu(hw);
+		deleteSelection(pane);
+		return;
+	}
 	const handle = selection?.page === page ? imageHandleAt(hw, local) : null;
 	if ( handle ) {
 		// a selected image's corner: it is resized from the other corner (a locked page, a document only read: it stays)
@@ -2057,6 +2103,76 @@ function imageHandleAt(hw, point){
 	return corner === -1 ? null : { stroke, corner };
 }
 
+function imageTrashButton(pane){
+	// {x, y, r} (page px) of the round button that deletes the selected image: above it, centered; below it when the
+	// page's top is in the way, inside it when both are; null without an image on its own, or one that can't be deleted
+	const hw = pane.hw;
+	const stroke = selectedImage(hw);
+	if ( !stroke || hw.moving || hw.resizing ) { return null }
+	const page = hw.selection.page;
+	if ( selectionFixed(pane) ) { return null }
+	const scale = page.scale || 1;
+	const r = handwritingImageTrash / scale;
+	const out = (4 + handwritingImageTrashGap) / scale + r;
+	const { x0, y0, x1, y1 } = shapeCorners(stroke);
+	const size = isSheet(hw.doc.paper) ? pageSize(hw.doc.paper) : { w: Infinity, h: Infinity };
+	let y = y0 - out;
+	if ( y - r < 0 ) { y = y1 + out }
+	if ( y + r > size.h ) { y = Math.max(y0 + r + 4 / scale, r) }
+	const x = Math.min(Math.max((x0 + x1) / 2, r), size.w - r);
+	return { x, y, r };
+}
+
+function imageTrashAt(pane, point){
+	const button = imageTrashButton(pane);
+	return Boolean(button) && Math.hypot(point[0] - button.x, point[1] - button.y) <= button.r + 2 / (pane.hw.selection.page.scale || 1);
+}
+
+function drawImageTrash(ctx, pane, accent){
+	// a round button with a bin on it (page px; the context is in the page's)
+	const hw = pane.hw;
+	const button = imageTrashButton(pane);
+	if ( !button ) { return }
+	const { x, y, r } = button;
+	const u = r / handwritingImageTrash; // a screen px
+	ctx.save();
+	ctx.setLineDash([]);
+	ctx.globalAlpha = 1;
+	ctx.shadowColor = "rgba(0, 0, 0, .25)";
+	ctx.shadowBlur = 4 * u * (hw.selection.page.scale || 1);
+	ctx.fillStyle = hw.overTrash ? "#d93025" : paperColors(hw).background;
+	ctx.beginPath();
+	ctx.arc(x, y, r, 0, Math.PI * 2);
+	ctx.fill();
+	ctx.shadowColor = "transparent";
+	ctx.strokeStyle = hw.overTrash ? "#d93025" : accent;
+	ctx.lineWidth = 1.25 * u;
+	ctx.stroke();
+	// the bin: its lid and handle, its body, two lines on it
+	const ink = hw.overTrash ? "#ffffff" : "#d93025";
+	ctx.strokeStyle = ink;
+	ctx.lineWidth = 1.6 * u;
+	ctx.lineCap = "round";
+	ctx.lineJoin = "round";
+	ctx.beginPath();
+	ctx.moveTo(x - 6 * u, y - 4 * u);
+	ctx.lineTo(x + 6 * u, y - 4 * u);
+	ctx.moveTo(x - 2 * u, y - 4 * u);
+	ctx.lineTo(x - 2 * u, y - 6 * u);
+	ctx.lineTo(x + 2 * u, y - 6 * u);
+	ctx.lineTo(x + 2 * u, y - 4 * u);
+	ctx.moveTo(x - 4.5 * u, y - 4 * u);
+	ctx.lineTo(x - 3.7 * u, y + 6 * u);
+	ctx.lineTo(x + 3.7 * u, y + 6 * u);
+	ctx.lineTo(x + 4.5 * u, y - 4 * u);
+	ctx.moveTo(x - 1.2 * u, y - 1.5 * u);
+	ctx.lineTo(x - 1.2 * u, y + 3.5 * u);
+	ctx.moveTo(x + 1.2 * u, y - 1.5 * u);
+	ctx.lineTo(x + 1.2 * u, y + 3.5 * u);
+	ctx.stroke();
+	ctx.restore();
+}
+
 function resizedImageCorners(from, corner, point, free=false){
 	// an image's corners with one of them (0 top left, 1 top right, 2 bottom right, 3 bottom left) dragged to point and
 	// the opposite one staying; free: its width and height on their own, else in its proportions. Never flipped, never
@@ -2128,7 +2244,8 @@ function clearSelection(pane){
 		hw.moving = null;
 		drawHandwriting(pane);
 	}
-	hw.surface.classList.remove("over-selection", "over-resize-nwse", "over-resize-nesw");
+	hw.overTrash = false;
+	hw.surface.classList.remove("over-selection", "over-resize-nwse", "over-resize-nesw", "over-trash");
 	drawLiveStroke(pane);
 	renderHandwritingToolbar();
 	renderHandwritingRadial();
@@ -2491,12 +2608,12 @@ function openPasteBox(pane, at=null, underPointer=true, boxAt=null){
 		}
 	});
 	document.body.append(box);
-	// under the Paste button, or where the circle was; on the screen
+	// above the Paste button ("above"), or under where the circle was; on the screen
 	const width = box.offsetWidth;
 	const height = box.offsetHeight;
-	const [x, y] = boxAt || [window.innerWidth / 2, window.innerHeight / 3];
+	const [x, y, above] = boxAt || [window.innerWidth / 2, window.innerHeight / 3];
 	box.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, x - width / 2)))}px`;
-	box.style.top = `${Math.round(Math.max(8, Math.min(window.innerHeight - height - 8, y)))}px`;
+	box.style.top = `${Math.round(Math.max(8, Math.min(window.innerHeight - height - 8, above ? y - height : y)))}px`;
 	handwritingPasteBox = { el: box, pane };
 	target.focus({ preventScroll: true });
 }
@@ -2624,7 +2741,7 @@ function selectionStyle(selection){
 	};
 }
 
-function drawSelection(ctx, hw){
+function drawSelection(ctx, hw, pane){
 	// the rectangle or the lasso being drawn, the selection's dashed box, the selected strokes while they move
 	const accent = getComputedStyle(hw.surface).getPropertyValue("--accent").trim() || "#1e5bd8";
 	const dashed = (page) => {
@@ -2674,6 +2791,7 @@ function drawSelection(ctx, hw){
 				ctx.fillRect(x - size, y - size, 2 * size, 2 * size);
 				ctx.strokeRect(x - size, y - size, 2 * size, 2 * size);
 			}
+			drawImageTrash(ctx, pane, accent);
 		}
 		ctx.restore();
 	}
@@ -3196,7 +3314,7 @@ document.addEventListener("keyup", (e) => { if ( e.key === " " ) { setSpaceHeld(
 
 // the tools' keys (as in Krita or Photoshop), over a handwriting document and not while typing in a field
 const handwritingToolKeys = {
-	v: "pan", n: "ballpen", b: "pencil", m: "marker", ",": "highlighter", j: "select-rect", k: "select-lasso", l: "eraser",
+	v: "pan", n: "ballpen", m: "marker", ",": "highlighter", j: "select-rect", k: "select-lasso", l: "eraser",
 };
 document.addEventListener("keydown", (e) => {
 	if ( e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || !handwritingFocused() ) { return }
@@ -3287,7 +3405,7 @@ function renderHandwritingRadial(){
 		return button;
 	};
 	const refocus = (selector) => radial.querySelector(selector)?.focus({ preventScroll: true });
-	const toolNames = ["pan", ...Object.keys(handwritingTools), "eraser", ...Object.keys(handwritingShapeTools), ...Object.keys(handwritingSelectTools)];
+	const toolNames = ["pan", ...pickableHandwritingTools(), "eraser", ...Object.keys(handwritingShapeTools), ...Object.keys(handwritingSelectTools)];
 	const tools = toolNames.map(name => {
 		// the toolbar's own icon
 		const source = document.querySelector(`#sub-bar [data-hw-tool="${name}"]`);
@@ -3950,6 +4068,16 @@ function setupHandwritingToolGroups(){
 			el.hwSlot = slot;
 		}
 	}
+	// the bars at the editors' bottom left: their size, which the floating toolbar keeps clear of (styles.css)
+	const stack = document.getElementById("hw-float-stack");
+	if ( stack ) {
+		new ResizeObserver(() => {
+			const workspace = document.getElementById("workspace");
+			const margin = parseFloat(getComputedStyle(stack).marginBottom) || 0;
+			workspace.style.setProperty("--hw-float-stack-width", `${stack.offsetWidth}px`);
+			workspace.style.setProperty("--hw-float-stack-height", `${stack.offsetHeight ? stack.offsetHeight + margin : 0}px`);
+		}).observe(stack);
+	}
 	// a tool picked from Tools (or its shapes) closes it
 	const toolsMenu = document.querySelector("#tb-hw-tools-group > .block-select-menu");
 	toolsMenu.addEventListener("click", (e) => {
@@ -3957,14 +4085,15 @@ function setupHandwritingToolGroups(){
 		toolsMenu.classList.remove("menu-opened");
 		document.querySelector("#tb-hw-tools-group > .block-select-btn").setAttribute("aria-expanded", "false");
 	});
-	// the toolbar's width changes (the window, docking, a side panel): fitted on the next frame, as fitting changes its
-	// height, which the observer would otherwise report back in the same frame
+	// the toolbar's width changes (the window, docking, a side panel), or beside the editors its height: fitted on the
+	// next frame, as fitting a row changes its height, which the observer would otherwise report back in the same frame
 	let frame = 0;
-	let lastWidth = 0;
+	let lastSize = "";
 	new ResizeObserver((entries) => {
-		const width = Math.round(entries[0].contentRect.width);
-		if ( width === lastWidth ) { return }
-		lastWidth = width;
+		const { width, height } = entries[0].contentRect;
+		const size = handwritingToolbarInColumn() ? `${Math.round(width)}x${Math.round(height)}` : `${Math.round(width)}`;
+		if ( size === lastSize ) { return }
+		lastSize = size;
 		cancelAnimationFrame(frame);
 		frame = requestAnimationFrame(fitHandwritingToolbar);
 	}).observe(bar);
@@ -3995,6 +4124,27 @@ function setHandwritingToolsGrouped(step){
 	bar.classList.toggle("hw-grouped", step > 0);
 }
 
+function handwritingToolbarInColumn(){
+	// beside the editors, the toolbar is a column (or the wide side bar's grid of 2 columns)
+	const toolbar = document.querySelector("#sub-bar .toolbar-bar");
+	if ( !toolbar ) { return false }
+	const style = getComputedStyle(toolbar);
+	return style.flexDirection.startsWith("column") || style.display === "grid";
+}
+
+function handwritingToolbarOverflows(){
+	// beside the editors: its shown items go past the editors' bottom, or the window's; floating, past its place above
+	// the bars at the bottom left (the open menus aren't counted)
+	const bar = document.getElementById("sub-bar");
+	const toolbar = bar.querySelector(".toolbar-bar");
+	const items = [...toolbar.children].filter(el => el.offsetParent !== null && el.offsetHeight);
+	if ( !items.length ) { return false }
+	const floating = getComputedStyle(bar).position === "absolute";
+	const area = (floating ? bar : document.getElementById("workspace"))?.getBoundingClientRect();
+	const bottom = Math.min((area?.bottom ?? Infinity) - (floating ? parseFloat(getComputedStyle(bar).paddingBottom) : 0), window.innerHeight);
+	return items.some(el => el.getBoundingClientRect().bottom > bottom + 1);
+}
+
 function handwritingToolbarWraps(){
 	// the toolbar's shown items aren't all on the first row
 	const items = [...document.querySelectorAll("#sub-bar .toolbar-bar > *")].filter(el => el.offsetParent !== null && el.offsetWidth);
@@ -4007,17 +4157,19 @@ function fitHandwritingToolbar(){
 	const bar = document.getElementById("sub-bar");
 	const toolbar = bar?.querySelector(".toolbar-bar");
 	if ( !toolbar ) { return }
-	// only a handwriting document's toolbar, shown, in a row (beside the editors it is a column)
-	if ( !document.body.classList.contains("handwriting-focused") || bar.hidden || bar.offsetParent === null
-		|| getComputedStyle(toolbar).flexDirection.startsWith("column") ) {
+	// only a handwriting document's toolbar, shown
+	if ( !document.body.classList.contains("handwriting-focused") || bar.hidden || bar.offsetParent === null ) {
 		setHandwritingToolsGrouped(0);
 		return;
 	}
 	// a chain: all in a row first, then Options collapsed, then Tools too, then both only as icons, until the toolbar
-	// is one row (in one go, nothing is drawn in between)
+	// is one row; beside the editors, until the column isn't taller than the editors (in one go, nothing is drawn in
+	// between)
+	const column = handwritingToolbarInColumn();
+	const tooBig = column ? handwritingToolbarOverflows : handwritingToolbarWraps;
 	let step = 0;
 	setHandwritingToolsGrouped(step);
-	while ( step < 3 && handwritingToolbarWraps() ) { setHandwritingToolsGrouped(++step) }
+	while ( step < 3 && tooBig() ) { setHandwritingToolsGrouped(++step) }
 }
 
 function renderBrushMenu(shared){
@@ -4031,7 +4183,9 @@ function renderBrushMenu(shared){
 	const icon = document.getElementById("tb-hw-brush-icon");
 	const name = shared?.t || "mixed";
 	if ( icon && icon.dataset.brush !== name ) {
-		icon.innerHTML = shared?.t ? document.querySelector(`#sub-bar [data-hw-tool="${shared.t}"] svg`)?.outerHTML || "" : "<span>Mixed</span>";
+		// a retired pen (the pencil) has no icon on the toolbar: its name
+		icon.innerHTML = shared?.t ? document.querySelector(`#sub-bar [data-hw-tool="${shared.t}"] svg`)?.outerHTML
+			|| `<span>${handwritingTools[shared.t]?.label || shared.t}</span>` : "<span>Mixed</span>";
 		icon.dataset.brush = name;
 	}
 }
@@ -4201,7 +4355,8 @@ function setupHandwritingToolbar(){
 	// the selection's brush: the pens' own icons
 	const brushMenu = document.getElementById("tb-hw-brush-menu");
 	if ( brushMenu && !brushMenu.children.length ) {
-		for ( const [tool, { label }] of Object.entries(handwritingTools) ) {
+		for ( const tool of pickableHandwritingTools() ) {
+			const { label } = handwritingTools[tool];
 			const option = document.createElement("button");
 			option.setAttribute("role", "option");
 			option.setAttribute("aria-selected", "false");
@@ -4224,10 +4379,10 @@ function setupHandwritingToolbar(){
 	document.getElementById("tb-hw-redo")?.addEventListener("click", () => redoHandwriting());
 	document.getElementById("tb-hw-cut")?.addEventListener("click", () => copyToSystem(focusedPane, true));
 	document.getElementById("tb-hw-copy")?.addEventListener("click", () => copyToSystem(focusedPane));
-	// (where the strokes were: the pointer is on the toolbar)
+	// (where the strokes were: the pointer is on the clipboard's bar; its box above it, the bar is at the bottom)
 	document.getElementById("tb-hw-paste")?.addEventListener("click", (e) => {
 		const rect = e.currentTarget.getBoundingClientRect();
-		pasteFromSystem(focusedPane, null, false, [rect.left + rect.width / 2, rect.bottom + 6]);
+		pasteFromSystem(focusedPane, null, false, [rect.left + rect.width / 2, rect.top - 6, "above"]);
 	});
 	document.getElementById("tb-hw-prev")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) - 1));
 	document.getElementById("tb-hw-next")?.addEventListener("click", () => focusedPane?.hw && goToPage(currentPageIndex(focusedPane.hw) + 1));
@@ -4239,7 +4394,6 @@ function setupHandwritingToolbar(){
 	});
 	document.getElementById("tb-hw-add-page")?.addEventListener("click", () => focusedPane?.hw && addPage(currentPageIndex(focusedPane.hw)));
 	setupShapesMenu(close);
-	document.getElementById("tb-hw-realign")?.addEventListener("click", () => realignHandwriting(focusedPane, true));
 	document.getElementById("tb-hw-zoom-out")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom / 1.25));
 	document.getElementById("tb-hw-zoom-in")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, focusedPane.hw.zoom * 1.25));
 	document.getElementById("tb-hw-zoom")?.addEventListener("click", () => focusedPane?.hw && zoomHandwriting(focusedPane, 1));
@@ -4303,6 +4457,7 @@ function setupHandwritingToolbar(){
 function handwritingSettingsHtml(){
 	const view = handwritingPageView();
 	const wheel = handwritingWheelMode();
+	const sideBar = handwritingSideBar();
 	const pressure = handwritingPressure;
 	return `
 	<h3>Handwriting</h3>
@@ -4317,7 +4472,11 @@ function handwritingSettingsHtml(){
 			<label class="check"><input type="radio" name="setting-hw-wheel" value="zoom"${wheel === "zoom" ? " checked" : ""}>Zoom</label>
 		</div>
 		<p class="muted small">Scroll: <kbd>Ctrl</kbd> + wheel zooms. Zoom: <kbd>Shift</kbd> + wheel scrolls. Either way, hold <kbd>Space</kbd> (or the middle button) and drag to move the canvas; the toolbar's % goes back to 100%.</p>
-		<p class="muted small">Tools: <kbd>V</kbd> Pan, <kbd>N</kbd> Pen, <kbd>B</kbd> Pencil, <kbd>M</kbd> Marker, <kbd>,</kbd> Highlighter, <kbd>J</kbd> Rectangle selection, <kbd>K</kbd> Lasso, <kbd>L</kbd> Eraser; <kbd>[</kbd> / <kbd>]</kbd> thinner / thicker; <kbd>Z</kbd> / <kbd>C</kbd> previous / next color; <kbd>X</kbd> swaps the color with the second color (right-click a color to make it the second one).</p>
+		<div>Toolbar beside the editors:
+			<label class="check"><input type="radio" name="setting-hw-side-bar" value="wide"${sideBar === "wide" ? " checked" : ""}>Wide, icons in 2 columns</label>
+			<label class="check"><input type="radio" name="setting-hw-side-bar" value="narrow"${sideBar === "narrow" ? " checked" : ""}>Narrow, one column</label>
+		</div>
+		<p class="muted small">Tools: <kbd>V</kbd> Pan, <kbd>N</kbd> Pen, <kbd>M</kbd> Marker, <kbd>,</kbd> Highlighter, <kbd>J</kbd> Rectangle selection, <kbd>K</kbd> Lasso, <kbd>L</kbd> Eraser; <kbd>[</kbd> / <kbd>]</kbd> thinner / thicker; <kbd>Z</kbd> / <kbd>C</kbd> previous / next color; <kbd>X</kbd> swaps the color with the second color (right-click a color to make it the second one).</p>
 		<fieldset class="hw-pressure" id="setting-hw-pressure-group">
 			<legend>Pressure calibration <span class="muted small">(this device only)</span></legend>
 			<label class="check"><input id="setting-hw-pressure" type="checkbox"${pressure.enabled ? " checked" : ""}>A pen's pressure changes the stroke's width</label>
@@ -4348,6 +4507,7 @@ function sensitivityLabel(value){
 function initHandwritingSettings(){
 	document.querySelectorAll('input[name="setting-hw-page-view"]').forEach(input => input.addEventListener("change", (e) => setHandwritingPageView(e.target.value)));
 	document.querySelectorAll('input[name="setting-hw-wheel"]').forEach(input => input.addEventListener("change", (e) => setHandwritingWheelMode(e.target.value)));
+	document.querySelectorAll('input[name="setting-hw-side-bar"]').forEach(input => input.addEventListener("change", (e) => setHandwritingSideBar(e.target.value)));
 	document.getElementById("setting-hw-pen-only")?.addEventListener("change", (e) => setHandwritingPenOnly(e.target.checked));
 	document.getElementById("setting-hw-debug")?.addEventListener("change", (e) => {
 		try { e.target.checked ? localStorage.setItem(handwritingDebugKey, "1") : localStorage.removeItem(handwritingDebugKey) } catch ( err ) {}
@@ -4421,7 +4581,7 @@ function drawPressurePad(pad, tried){
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	ctx.clearRect(0, 0, width, height);
 	const ink = getComputedStyle(pad).color || "#000";
-	const sample = { t: "pencil", c: "ink", w: 4, p: [] };
+	const sample = { t: "ballpen", c: "ink", w: 4, p: [] };
 	const steps = 40;
 	for ( let i = 0; i <= steps; i++ ) {
 		const raw = 0.05 + 0.95 * i / steps;
@@ -4429,12 +4589,13 @@ function drawPressurePad(pad, tried){
 	}
 	drawStroke(ctx, sample, ink);
 	if ( tried?.length ) {
-		drawStroke(ctx, { t: "pencil", c: "ink", w: 4, p: tried.map(p => [p.x, p.y, p.raw === null ? 0.5 : calibratePressure(p.raw)]) }, ink);
+		drawStroke(ctx, { t: "ballpen", c: "ink", w: 4, p: tried.map(p => [p.x, p.y, p.raw === null ? 0.5 : calibratePressure(p.raw)]) }, ink);
 	}
 }
 
 setupHandwritingToolGroups();
 setupHandwritingToolbar();
+applyHandwritingSideBar();
 document.getElementById("new-handwriting-btn")?.addEventListener("click", () => createNewHandwritingDocument());
 document.getElementById("file-tree-new-handwriting")?.addEventListener("click", () => createNewHandwritingDocument());
 // the theme's ink and paper change with the theme

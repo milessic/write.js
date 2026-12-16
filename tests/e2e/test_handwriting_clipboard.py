@@ -230,10 +230,10 @@ def test_paste_box_where_the_clipboard_cannot_be_read(app):
 	app.click("#tb-hw-paste")
 	app.wait_for_selector(".hw-paste-box .hw-paste-target:focus")
 	assert app.locator(".hw-paste-box .hw-paste-last").count() == 0  # nothing copied in this window
-	# the box is under the Paste button
+	# the box is above the Paste button (on the clipboard's bar at the bottom)
 	button = app.locator("#tb-hw-paste").bounding_box()
 	box = app.locator(".hw-paste-box").bounding_box()
-	assert box["y"] >= button["y"] + button["height"]
+	assert box["y"] + box["height"] <= button["y"]
 	app.evaluate("""(json) => {
 		const data = new DataTransfer();
 		data.setData("text/html", handwritingClipboardHtml(json));

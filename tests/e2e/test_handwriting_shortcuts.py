@@ -17,7 +17,7 @@ def tool(app):
 def test_tool_keys(app):
 	new_handwriting(app)
 	app.locator(SURFACE).click()
-	for key, name in [("v", "pan"), ("n", "ballpen"), ("b", "pencil"), ("m", "marker"), ("Comma", "highlighter"),
+	for key, name in [("v", "pan"), ("n", "ballpen"), ("m", "marker"), ("Comma", "highlighter"),
 			("j", "select-rect"), ("k", "select-lasso"), ("l", "eraser"), ("N", "ballpen")]:
 		app.keyboard.press(key)
 		assert tool(app) == name, key

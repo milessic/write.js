@@ -197,6 +197,34 @@ def test_handwriting_image_is_moved_resized_and_deleted(logged):
 	assert len(image_strokes(logged)) == 1
 
 
+def test_handwriting_image_deleted_with_its_trash_button(logged):
+	new_handwriting(logged)
+	add_image(logged, "#tb-hw-image")
+	logged.wait_for_function("focusedPane.hw.selection?.strokes.size === 1")
+	# selected on its own: a trash button by it, clear of the image
+	button = logged.evaluate("""() => {
+		const b = imageTrashButton(focusedPane);
+		const page = focusedPane.hw.selection.page;
+		return b && { x: page.x + b.x * page.scale, y: page.y + b.y * page.scale };
+	}""")
+	assert button
+	[image] = image_strokes(logged)
+	(x0, y0), (x1, y1) = corners(image)
+	assert not (x0 <= button["x"] <= x1 and y0 <= button["y"] <= y1)
+	box = logged.locator(SURFACE).bounding_box()
+	logged.mouse.move(box["x"] + button["x"], box["y"] + button["y"])
+	assert "over-trash" in logged.locator(SURFACE).get_attribute("class")
+	logged.mouse.click(box["x"] + button["x"], box["y"] + button["y"])
+	assert image_strokes(logged) == []
+	assert logged.evaluate("focusedPane.hw.selection") is None
+	# undoable, and the button goes with the selection
+	logged.locator(SURFACE).focus()
+	logged.keyboard.press("Control+z")
+	assert len(image_strokes(logged)) == 1
+	logged.evaluate("clearSelection(focusedPane)")
+	assert logged.evaluate("imageTrashButton(focusedPane)") is None
+
+
 def test_handwriting_image_is_kept_with_the_document(logged):
 	new_handwriting(logged)
 	add_image(logged, "#tb-hw-image")
